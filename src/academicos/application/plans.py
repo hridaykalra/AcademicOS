@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 from .revisions import calendar_zone
 from .syllabus import _verify_subject, active_leaf_subject
 from ..domain.calendar import local_minute as _local
-from ..engines.planner import Work, allocate, subtract, union
+from ..engines.planner import PlanningCancelled, Work, allocate, subtract, union
 from ..storage.database import connect
 
 
@@ -204,7 +204,9 @@ def _work(db, semester, exams, today, as_of, horizon, zone):
     return candidates, issues
 
 
-def make_preview(database, semester, preferred=25, now=None):
+def make_preview(database, semester, preferred=25, now=None, *, cancelled=None):
+    if cancelled is not None and cancelled():
+        raise PlanningCancelled("Plan preview cancelled.")
     now = int(clock()) if now is None else now
     if not 10 <= preferred <= 90 or preferred % 5:
         raise ValueError("Choose a session length of 10–90 minutes in steps of five.")
@@ -238,6 +240,8 @@ def make_preview(database, semester, preferred=25, now=None):
                     if not meeting.cancelled)
         free = subtract(free, busy)
         candidates, issues = _work(db, semester, exams, today, now, last, zone)
+        if cancelled is not None and cancelled():
+            raise PlanningCancelled("Plan preview cancelled.")
         by_key = {(w.topic, w.purpose): w for w in candidates}
         blocks = db.execute("""SELECT b.*,p.semester FROM plan_block b JOIN plan_member m
             ON m.plan_block=b.id JOIN study_plan p ON p.id=m.study_plan
@@ -261,7 +265,8 @@ def make_preview(database, semester, preferred=25, now=None):
                 fixed.append((a, end))
         allocations, remaining = allocate(subtract(free, fixed), candidates, preferred,
                                           lambda minute: _date(minute, zone), pins,
-                                          _local(last + timedelta(days=1), 0, zone))
+                                          _local(last + timedelta(days=1), 0, zone),
+                                          cancelled=cancelled)
         return Preview(semester, revision, now, last, allocations, remaining,
                        tuple(conflicts + issues), tuple(retained))
 

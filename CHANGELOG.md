@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.1 development candidate
+
+- Cancel a study-plan preview during generation without publishing a partial result.
+- Honor DOCX heading styles when titles contain similar-looking numbers, and leave year-prefixed PDF text in the review pane.
+- Verify archived schema generations, disk-full backup behavior, and Qt accessibility names.
+
 ## 0.2.0 development candidate
 
 - Store subject and topic materials as web links, file references or deduplicated managed copies. Managed files travel with portable backups.

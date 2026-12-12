@@ -3,6 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import monotonic
 import unittest
+from unittest.mock import patch
 
 from test_documents import write_docx
 
@@ -10,6 +11,7 @@ os.environ["QT_QPA_PLATFORM"] = "offscreen"
 os.environ.pop("QT_QPA_PLATFORMTHEME", None)
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QAccessible
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialogButtonBox
 
@@ -170,6 +172,61 @@ class DesktopTests(unittest.TestCase):
             self.assertEqual(dialog.preview.topLevelItem(0).text(1),"Paragraph 1")
             dialog.reject()
             self.assertEqual(dialog.result(),dialog.DialogCode.Rejected)
+
+    def test_plan_cancellation_control_remains_available_during_generation(self):
+        from academicos.engines.planner import PlanningCancelled
+
+        def pending(*args,cancelled,**kwargs):
+            deadline=monotonic()+5
+            while not cancelled() and monotonic()<deadline:
+                from time import sleep
+                sleep(.01)
+            raise PlanningCancelled("Plan preview cancelled.")
+
+        with TemporaryDirectory() as directory:
+            profile=Path(directory)
+            database=profile/"academic.sqlite3"
+            initialize(database)
+            shell=Shell(profile,database)
+            shell.show()
+            try:
+                self.wait_for(shell.tabs.isEnabled)
+                with patch("academicos.ui.shell.make_preview",side_effect=pending):
+                    shell.preview_plan(1,25)
+                    self.assertTrue(shell.cancel_generation.isVisible())
+                    self.assertTrue(shell.cancel_generation.isEnabled())
+                    QTest.mouseClick(shell.cancel_generation,Qt.MouseButton.LeftButton)
+                    self.wait_for(shell.tabs.isEnabled)
+                    self.assertIsNone(shell.plan.preview)
+                    self.assertIn("cancelled",shell.statusBar().currentMessage())
+            finally:
+                self.wait_for(shell.tabs.isEnabled)
+                shell.close()
+
+    def test_key_controls_and_report_alternative_expose_accessible_names(self):
+        with TemporaryDirectory() as directory:
+            profile=Path(directory)
+            database=profile/"academic.sqlite3"
+            initialize(database)
+            shell=Shell(profile,database)
+            shell.show()
+            try:
+                self.wait_for(shell.tabs.isEnabled)
+                for widget,expected in (
+                    (shell.tabs,"AcademicOS navigation"),
+                    (shell.editor.tree,"Academic workspace hierarchy"),
+                    (shell.focus.history,"Recent FocusForge sessions"),
+                    (shell.materials.search,"Search materials"),
+                    (shell.timetable.tree,"Weekly class meetings"),
+                    (shell.reports.days,"Daily focus"),
+                ):
+                    interface=QAccessible.queryAccessibleInterface(widget)
+                    self.assertIsNotNone(interface)
+                    self.assertEqual(interface.text(QAccessible.Text.Name),expected)
+                self.assertIn("same values",QAccessible.queryAccessibleInterface(
+                    shell.reports.chart).text(QAccessible.Text.Name))
+            finally:
+                shell.close()
 
     def test_compact_window_at_double_text_size(self):
         prior_font = self.app.font()

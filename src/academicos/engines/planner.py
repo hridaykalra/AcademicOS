@@ -3,6 +3,10 @@
 from dataclasses import dataclass, replace
 
 
+class PlanningCancelled(RuntimeError):
+    """The user discarded a preview before it was ready."""
+
+
 @dataclass(frozen=True)
 class Work:
     topic: int
@@ -57,7 +61,8 @@ def subtract(free, busy):
     return result
 
 
-def allocate(windows, candidates, preferred, local_day, pinned=(), horizon_end=None):
+def allocate(windows, candidates, preferred, local_day, pinned=(), horizon_end=None,
+             *, cancelled=None):
     work = {(w.topic, w.purpose): w for w in candidates}
     used = {}
     for topic, purpose, subject, start, end in pinned:
@@ -72,6 +77,8 @@ def allocate(windows, candidates, preferred, local_day, pinned=(), horizon_end=N
     horizon_end = horizon_end if horizon_end is not None else (windows[-1][1] if windows else 0)
     for index, (start, end) in enumerate(windows):
         while start + 10 <= end:
+            if cancelled is not None and cancelled():
+                raise PlanningCancelled("Plan preview cancelled.")
             remaining = [(start, end), *windows[index + 1:]]
             demand_by_deadline = {}
             for w in work.values():

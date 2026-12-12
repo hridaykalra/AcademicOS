@@ -20,7 +20,7 @@ MAX_TEXT = 1024**2
 MAX_ROWS = 10_000
 W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 UNIT = re.compile(r"^(?:unit|module|chapter)\s+(?:\d+|[ivxlcdm]+)\b", re.I)
-NUMBERED = re.compile(r"^(\d+(?:\.\d+)*)(?:[.)])?\s+")
+NUMBERED = re.compile(r"^(\d+(?:\.\d+)+|\d+(?=[.)]))[.)]?\s+")
 BULLET = re.compile(r"^(\s*)[-*•▪‣]\s+")
 
 
@@ -128,11 +128,13 @@ def _suggest(lines, title):
         bullet=BULLET.match(row.text)
         if style=="heading1" or UNIT.match(plain):
             depth=0
-        elif style in {"heading2","listparagraph"} or bullet or number:
-            depth=2 if have_topic and ((number and number[1].count(".") >= 2)
-                                       or (bullet and len(bullet[1])>=2)) else 1
+        elif style=="heading2":
+            depth=1
         elif style=="heading3":
             depth=2 if have_topic else 1
+        elif style=="listparagraph" or bullet or number:
+            depth=2 if have_topic and ((number and number[1].count(".") >= 2)
+                                       or (bullet and len(bullet[1])>=2)) else 1
         else:
             unassigned+=1
             continue

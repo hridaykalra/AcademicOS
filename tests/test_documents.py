@@ -1,4 +1,5 @@
 from pathlib import Path
+from xml.sax.saxutils import escape
 from tempfile import TemporaryDirectory
 import unittest
 from zipfile import ZipFile
@@ -80,3 +81,43 @@ class DocumentTests(unittest.TestCase):
             write_pdf(path,b"")
             with self.assertRaisesRegex(ValueError,"No text was found"):
                 extract(path)
+
+
+    def test_reference_corpus_docx_styles_take_precedence(self):
+        with TemporaryDirectory() as directory:
+            for index,title in enumerate(("Waves","Motion","Optics","Botany","Structures","Vectors",
+                                         "Thermal systems","Logic","French grammar","Networks")):
+                with self.subTest(title=title):
+                    path=Path(directory)/f"sample-{index}.docx"
+                    headings=(("Heading1",title),("Heading2","1. Introduction"),
+                              ("Heading3","Foundations"),("Heading2","2.3.1 Further reading"))
+                    paragraphs=[f'<w:p><w:pPr><w:pStyle w:val="{style}"/></w:pPr>'
+                                f'<w:r><w:t>{escape(text)}</w:t></w:r></w:p>'
+                                for style,text in headings]
+                    paragraphs.append("<w:p><w:r><w:t>2026 Semester 2</w:t></w:r></w:p>")
+                    write_docx(path,"".join(paragraphs))
+                    result=extract(path)
+                    self.assertEqual(result["draft"],
+                        f"{title}\n  1. Introduction\n    Foundations\n  2.3.1 Further reading")
+                    self.assertEqual(result["unassigned"],1)
+                    self.assertEqual(len(result["spans"]),4)
+
+    @unittest.skipUnless(Path("/usr/bin/pdftotext").is_file() and
+                         Path("/usr/bin/pdfinfo").is_file(),"Poppler is not installed")
+    def test_reference_corpus_pdf_numbering_and_unassigned_text(self):
+        with TemporaryDirectory() as directory:
+            for index,title in enumerate(("Optics","Mechanics","Statistics","History","Algebra","Biology",
+                                         "Design","Economics","Astronomy","Chemistry"),1):
+                with self.subTest(title=title):
+                    path=Path(directory)/f"sample-{index}.pdf"
+                    stream=(f"BT /F1 15 Tf 32 740 Td (2026 Semester 2) Tj "
+                            f"0 -30 Td (Unit {index}: {title}) Tj "
+                            "0 -30 Td (1. Foundations) Tj "
+                            "0 -30 Td (1.1.1 Methods) Tj "
+                            "0 -30 Td (2. Applications) Tj ET")
+                    write_pdf(path,stream.encode())
+                    result=extract(path)
+                    self.assertEqual(result["draft"],
+                        f"Unit {index}: {title}\n  1. Foundations\n    1.1.1 Methods\n  2. Applications")
+                    self.assertEqual(result["unassigned"],1)
+                    self.assertEqual(len(set(result["spans"])),4)

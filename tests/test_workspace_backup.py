@@ -1,3 +1,6 @@
+from contextlib import closing
+from errno import ENOSPC
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -16,7 +19,7 @@ from academicos.application.workspace import (
     Record, Workspace, archive_record, save_record, select_semester,
 )
 from academicos.storage.backup import active_database, activate_restore, export_profile, stage_restore
-from academicos.storage.database import MIGRATIONS, initialize
+from academicos.storage.database import MIGRATIONS, connect, initialize
 
 
 class WorkspaceTests(unittest.TestCase):
@@ -200,6 +203,50 @@ class WorkspaceTests(unittest.TestCase):
                   "2026-12-19",None,status,"",60)
             self.assertEqual(write(deliver_coursework_reminders,due+86400),(0,None))
             self.assertEqual(read_coursework(self.database)[1][0]["status"],status)
+
+    def test_restore_of_each_schema_generation_preserves_identity(self):
+        for schema in range(1,len(MIGRATIONS)+1):
+            with self.subTest(schema=schema),TemporaryDirectory(dir=self.profile) as directory:
+                folder=Path(directory)
+                old=folder/"old.sqlite3"
+                initialize(old,MIGRATIONS[:schema])
+                with closing(connect(old)) as db:
+                    db.execute("INSERT INTO setting VALUES ('release-fixture',?)",(json.dumps(schema),))
+                    if schema>=2:
+                        db.execute("INSERT INTO course(id,name) VALUES (42,'Preserved programme')")
+                backup=folder/"release.zip"
+                export_profile(old,backup)
+                if schema<=6:
+                    with ZipFile(backup) as archive:
+                        manifest=json.loads(archive.read("manifest.json"))
+                        database=archive.read("academic.sqlite3")
+                    manifest["format"]=1
+                    manifest.pop("blobs")
+                    with ZipFile(backup,"w") as archive:
+                        archive.writestr("manifest.json",json.dumps(manifest))
+                        archive.writestr("academic.sqlite3",database)
+                staged=folder/"restore.sqlite3"
+                stage_restore(backup,staged)
+                with closing(connect(staged)) as db:
+                    self.assertEqual(db.execute("SELECT max(version) FROM schema_migration").fetchone()[0],
+                                     len(MIGRATIONS))
+                    saved=db.execute("SELECT value_json FROM setting WHERE key='release-fixture'").fetchone()[0]
+                    self.assertEqual(json.loads(saved),schema)
+                    if schema>=2:
+                        self.assertEqual(db.execute("SELECT name FROM course WHERE id=42").fetchone()[0],
+                                         "Preserved programme")
+
+    def test_disk_full_preserves_published_backup(self):
+        self.populate()
+        archive=self.profile/"backup.zip"
+        export_profile(self.database,archive)
+        original=archive.read_bytes()
+        with patch("academicos.storage.backup.sync_file",side_effect=OSError(ENOSPC,"fixture disk full")):
+            with self.assertRaises(OSError) as error:
+                export_profile(self.database,archive)
+        self.assertEqual(error.exception.errno,ENOSPC)
+        self.assertEqual(archive.read_bytes(),original)
+        self.assertEqual(stage_restore(archive,self.profile/"verified.sqlite3")["subject"],1)
 
     def test_unexpected_archive_member_never_changes_current_profile(self):
         archive = self.profile / "untrusted.zip"

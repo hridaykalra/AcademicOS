@@ -20,14 +20,14 @@
 
 ## Verified
 
-- 42 automated tests include a Qt workflow through syllabus import and coverage, FocusForge outcome entry and the exam preview, along with database integration tests for stale plans, misses, pins and planned-session completion.
+- 48 automated tests include a Qt workflow through syllabus import and coverage, FocusForge outcome entry and the exam preview, along with database integration tests for stale plans, misses, pins and planned-session completion.
 - The integrated build reached window shown in 580 ms in a single Wayland smoke test. An earlier foundation sample measured 63,489 KiB PSS and no measurable CPU use over five idle seconds.
 - The pure planner generated a 14-day preview for 500 synthetic leaves in roughly 0.20 s in a single sample. The database and UI were outside that measurement.
-- The 0.2.0 Arch package was rebuilt with dependency checks enabled. The updated per-user Omarchy launcher passed a Wayland smoke test. Clean installation and upgrades through pacman remain release checks.
+- The 0.2.1 Arch package was rebuilt with dependency checks enabled. The updated per-user Omarchy launcher passed a Wayland smoke test. Clean installation and upgrades through pacman remain release checks.
 
 - [MVP qualification](docs/MVP_QUALIFICATION.md) records the populated-profile performance and recovery results.
 
 ## Pending qualification
 
 - Finish the manual accessibility, real suspend, independent student and clean package-install gates. The populated-profile and automated recovery results are documented above. Current planner limits include system-zone calendar settings, an approximate capacity calculation and user-confirmed repair through preview. FocusForge uses timer and clock-gap detection for suspend recovery. Real suspend and resume remain unverified.
-- The 0.2.0 development candidate includes the roadmap features through reports. See the release checklist for publishing prerequisites and the remaining representative document corpus.
+- The 0.2.1 development candidate includes the roadmap features through reports. See the release checklist for publishing prerequisites and the remaining representative document corpus.

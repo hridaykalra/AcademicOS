@@ -6,6 +6,7 @@ from pathlib import Path
 import sqlite3
 from shutil import which
 from tempfile import TemporaryDirectory
+from threading import Event
 from time import time
 from uuid import uuid4
 from zipfile import BadZipFile
@@ -111,6 +112,11 @@ class Shell(QMainWindow):
         self.plan = PlanPage()
         self.plan.write_requested.connect(self.write)
         self.plan.preview_requested.connect(self.preview_plan)
+        self.preview_stop = None
+        self.cancel_generation = QPushButton("&Cancel generation")
+        self.cancel_generation.hide()
+        self.cancel_generation.clicked.connect(self.cancel_plan_generation)
+        self.statusBar().addPermanentWidget(self.cancel_generation)
         self.plan.start_requested.connect(self.start_plan_block)
         self.tabs.addTab(self.plan, "Plan")
         self.materials = MaterialsPage(profile)
@@ -183,13 +189,31 @@ class Shell(QMainWindow):
                 self.arm_plan_timer(deadline)
         self.submit(query, loaded)
 
+    def cancel_plan_generation(self):
+        if self.preview_stop is not None:
+            self.preview_stop.set()
+            self.cancel_generation.setEnabled(False)
+            self.statusBar().showMessage("Cancelling plan preview…")
+
     def preview_plan(self, semester, minutes):
+        stop = Event()
+        self.preview_stop = stop
+        self.cancel_generation.setEnabled(True)
+        self.cancel_generation.show()
+        self.statusBar().showMessage("Generating plan preview…")
+
         def loaded(result, error):
-            if error:
+            self.preview_stop = None
+            self.cancel_generation.hide()
+            if stop.is_set():
+                self.statusBar().showMessage("Plan preview cancelled.", 3000)
+            elif error:
                 self.statusBar().showMessage(error)
             else:
+                self.statusBar().clearMessage()
                 self.plan.show_preview(result)
-        self.submit(lambda: make_preview(self.workspace.database, semester, minutes), loaded)
+        self.submit(lambda: make_preview(self.workspace.database, semester, minutes,
+                                        cancelled=stop.is_set), loaded)
 
     def start_plan_block(self, row):
         if not row or row["status"] != "scheduled":
