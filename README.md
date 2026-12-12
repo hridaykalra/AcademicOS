@@ -6,6 +6,20 @@ AcademicOS is an offline academic workspace for university students. Organize su
 
 On Omarchy, open Apps with **Super + Alt + Space** and search for **AcademicOS** after installation.
 
+## Install on Omarchy without root
+
+With system PySide6 installed, run this from the checkout:
+
+```sh
+python packaging/arch/install-user
+```
+
+Run the same command to update an existing user install. To remove the launcher and app, keeping your academic profile:
+
+```sh
+python packaging/arch/install-user --uninstall
+```
+
 ## Run from a checkout
 
 Use Python 3.11 or newer on Linux. If PySide6 is already installed, run the source entry point directly:
@@ -34,7 +48,8 @@ academicos
 7. In **Materials**, add a web link, reference an existing file, or keep a managed copy. Use **Subjects → Add or import outline** to review PDF, DOCX, or text syllabi. Digital PDF import requires Poppler. For scanned PDFs, paste OCR text into the review editor.
 8. In **Coursework**, add an assignment or practical. Set a deadline and an optional reminder. Link a supporting file from the **Materials** editor.
 9. In **Timetable**, schedule recurring classes, move or cancel individual meetings, and mark attendance. Classes reserve study time in Plan. Use **Export calendar** for a dated snapshot of selected classes, exams, deadlines or planned study.
-10. Use **Data → Export backup** to save a ZIP. To replace the current workspace, use **Restore backup**, review the record counts and confirm. Managed copies travel with the backup. External file references may need to be relinked. The prior database is retained locally.
+10. In **Reports**, select dates, a teaching period or a subject. Activate a day or topic row to see its sessions. Progress covers coverage transitions, revision cycles and plan adherence.
+11. Use **Data → Export backup** to save a ZIP. To replace the current workspace, use **Restore backup**, review the record counts and confirm. Managed copies travel with the backup. External file references may need to be relinked. The prior database is retained locally.
 
 The profile lives in `$XDG_DATA_HOME/academicos` or `~/.local/share/academicos`. The ZIP contains readable academic data. Keep it somewhere private.
 
@@ -69,3 +84,12 @@ PYTHONPATH=src python tests/performance/qualify.py "$fixture_dir/academic.sqlite
 ```
 
 See [the qualification results](docs/MVP_QUALIFICATION.md) for measured startup, planning, restore, and remaining checks.
+
+## Troubleshooting
+
+- **AcademicOS is absent from Apps.** Run the user installer again and reopen the launcher. Search for AcademicOS or FocusForge.
+- **PDF extraction is unavailable.** Install Poppler to supply `pdfinfo` and `pdftotext`. For scanned or encrypted documents, use the manual review editor with text you can access.
+- **A referenced file moved.** Open Materials, select the entry and use **Edit or relink**. A managed copy is independent of the original.
+- **A preview is stale.** Generate it again after editing classes, exams, or availability. Resolve pin conflicts before applying it.
+
+[Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Release verification](docs/RELEASE_CANDIDATE.md)

@@ -294,6 +294,10 @@ MIGRATIONS = (
         )""",
         "INSERT INTO setting(key,value_json) VALUES ('calendar_export_id',json_quote(lower(hex(randomblob(16)))))",
     )),
+    Migration(10, (
+        "CREATE INDEX finished_sessions_by_block ON study_session(plan_block) WHERE state='finished'",
+        "CREATE INDEX interruptions_by_session ON interruption(study_session)",
+    )),
 )
 
 

@@ -1,0 +1,123 @@
+#!/usr/bin/env python3
+"""Install or remove AcademicOS for the current desktop user."""
+
+import argparse
+import os
+from pathlib import Path
+from shutil import copytree, ignore_patterns
+from tempfile import TemporaryDirectory
+import subprocess
+import tomllib
+
+
+LAUNCHER = '''#!/usr/bin/sh
+cd "$(dirname "$0")" || exit 1
+exec /usr/bin/python -m academicos "$@"
+'''
+
+
+def desktop_quote(value):
+    # Exec quoting follows the Desktop Entry escaping rules.
+    text=str(value)
+    if any(char in text for char in "\r\n"):
+        raise ValueError("Choose an XDG data directory without line breaks.")
+    for char in ('\\','"','`','$'):
+        text=text.replace(char,'\\'+char)
+    return '"'+text.replace('\\','\\\\').replace('%','%%')+'"'
+
+
+def paths():
+    xdg=Path(os.environ.get("XDG_DATA_HOME",""))
+    data=xdg if xdg.is_absolute() else Path.home()/".local/share"
+    return data,data/"academicos-app",data/"applications/academicos.desktop"
+
+
+def verify_existing(app, entry):
+    if app.is_symlink() or entry.is_symlink():
+        raise ValueError("An AcademicOS installation path points to a symbolic link.")
+    if app.exists() and (not app.is_dir() or not (app/"academicos/__main__.py").is_file()
+                         or not (app/"launch").is_file()):
+        raise ValueError("The application directory is occupied by a different installation.")
+    if entry.exists() and (not entry.is_file()
+                           or desktop_quote(app/"launch") not in entry.read_text(encoding="utf-8")):
+        raise ValueError("The launcher entry is occupied by a different installation.")
+
+
+def install(root,data,app,entry):
+    prerequisite=subprocess.run(["/usr/bin/python","-c","import PySide6.QtWidgets"],
+                                stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=False)
+    if prerequisite.returncode:
+        raise ValueError("Install PySide6 with the system Python before installing AcademicOS.")
+    verify_existing(app,entry)
+    data.mkdir(parents=True,exist_ok=True)
+    entry.parent.mkdir(parents=True,exist_ok=True)
+    with TemporaryDirectory(dir=data,prefix=".academicos-install-") as directory:
+        staging=Path(directory)
+        updated=staging/"application"
+        updated.mkdir()
+        copytree(root/"src/academicos",updated/"academicos",
+                 ignore=ignore_patterns("__pycache__","*.pyc"))
+        launcher=updated/"launch"
+        launcher.write_text(LAUNCHER,encoding="utf-8")
+        launcher.chmod(0o755)
+        (updated/"academicos.svg").write_bytes((root/"packaging/arch/academicos.svg").read_bytes())
+        with (root/"pyproject.toml").open("rb") as metadata:
+            version=tomllib.load(metadata)["project"]["version"]
+        (updated/"VERSION").write_text(version+"\n",encoding="ascii")
+        desktop=(root/"packaging/arch/academicos.desktop").read_text(encoding="utf-8")
+        desktop=desktop.replace("Exec=academicos","Exec="+desktop_quote(app/"launch"))
+        desktop=desktop.replace("Icon=academicos","Icon="+str(app/"academicos.svg"))
+        staged_entry=staging/"academicos.desktop"
+        staged_entry.write_text(desktop,encoding="utf-8")
+        previous=staging/"previous"
+        if app.exists():
+            app.rename(previous)
+        try:
+            updated.rename(app)
+            os.replace(staged_entry,entry)
+        except OSError:
+            if app.exists():
+                app.rename(staging/"failed")
+            if previous.exists():
+                previous.rename(app)
+            raise
+    return version
+
+
+def uninstall(data,app,entry):
+    verify_existing(app,entry)
+    if not app.exists() and not entry.exists():
+        return
+    with TemporaryDirectory(dir=data,prefix=".academicos-uninstall-") as directory:
+        staging=Path(directory)
+        if app.exists():
+            app.rename(staging/"application")
+        try:
+            if entry.exists():
+                entry.rename(staging/"academicos.desktop")
+        except OSError:
+            previous=staging/"application"
+            if previous.exists():
+                previous.rename(app)
+            raise
+
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--uninstall",action="store_true")
+    args=parser.parse_args()
+    data,app,entry=paths()
+    try:
+        if args.uninstall:
+            uninstall(data,app,entry)
+            print(f"Removed the user application. Profile: {data/'academicos'}")
+        else:
+            root=Path(__file__).resolve().parents[2]
+            version=install(root,data,app,entry)
+            print(f"Installed AcademicOS {version}: {entry}")
+    except (OSError,ValueError) as error:
+        parser.exit(1,f"AcademicOS: {error}\n")
+
+
+if __name__=="__main__":
+    main()

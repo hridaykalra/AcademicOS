@@ -1,0 +1,15 @@
+# Changelog
+
+## 0.2.0 development candidate
+
+- Store subject and topic materials as web links, file references or deduplicated managed copies. Managed files travel with portable backups.
+- Review and edit extracted digital PDF and DOCX syllabus outlines before adopting them.
+- Track assignments and practicals with deadlines, supporting materials and opt-in reminders.
+- Schedule recurring classes and move or cancel individual occurrences. Mark attendance and use class commitments when planning study.
+- Export classes, exams, coursework deadlines and planned study to iCalendar.
+- Review focused time, session history, syllabus progress, recall cycles, study-plan adherence and attendance.
+- Install, update or remove the Omarchy launcher app for the current user.
+
+## 0.1.0 development build
+
+- Local academic workspace, reviewed text syllabus import, FocusForge, revision queue, exam-aware planning and portable database backups.

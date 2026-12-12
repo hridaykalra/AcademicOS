@@ -20,6 +20,7 @@ from ..adapters.ical import render_calendar, write_calendar
 from ..application.calendar_export import calendar_items
 from ..application.coursework import deliver_coursework_reminders, read_coursework, upcoming_coursework
 from ..application.materials import read_materials
+from ..application.reports import read_report, report_options
 from ..application.revisions import backfill, calendar_zone, read_revisions
 from ..application.plans import expire_blocks, make_preview, next_block_expiry, read_plan, next_study_block
 from ..application.study import Sample, read_study, recover, start
@@ -31,6 +32,7 @@ from .coursework import CourseworkPage, deadline_label
 from .focus import FocusPage
 from .materials import MaterialsPage
 from .plans import PlanPage, stamp
+from .reports import ReportsPage
 from .syllabus import SyllabusPage
 from .timetable import TimetablePage
 from .workspace import WorkspacePage
@@ -124,6 +126,9 @@ class Shell(QMainWindow):
         self.timetable.write_requested.connect(self.write)
         self.timetable.export_requested.connect(self.export_calendar)
         self.tabs.addTab(self.timetable,"Timetable")
+        self.reports=ReportsPage()
+        self.reports.requested.connect(self.load_report)
+        self.tabs.addTab(self.reports,"Reports")
         self.reminder_timer = QTimer(self)
         self.reminder_timer.setSingleShot(True)
         self.reminder_timer.timeout.connect(self.check_coursework_reminders)
@@ -301,6 +306,23 @@ class Shell(QMainWindow):
                             lambda _,error:self.statusBar().showMessage(error or "Calendar exported."))
         self.submit(lambda:calendar_items(self.workspace.database,semester,first,last,types),preview)
 
+    def load_report(self,first,last,semester,subject):
+        def loaded(result,error):
+            if error:
+                self.statusBar().showMessage(error)
+            else:
+                self.reports.render(result,first,last)
+        self.submit(lambda:read_report(self.workspace.database,first,last,semester,subject),loaded)
+
+    def open_reports(self):
+        def loaded(options,error):
+            if error:
+                self.statusBar().showMessage(error)
+            else:
+                self.reports.options(*options)
+                self.reports.load()
+        self.submit(lambda:report_options(self.workspace.database),loaded)
+
     def page_changed(self, index):
         if self.tabs.widget(index) is self.syllabus:
             self.load_syllabus(self.syllabus.subject.currentData())
@@ -314,6 +336,8 @@ class Shell(QMainWindow):
             self.load_coursework()
         elif self.tabs.widget(index) is self.timetable:
             self.timetable.load()
+        elif self.tabs.widget(index) is self.reports:
+            self.open_reports()
         elif index == 0:
             self.read_workspace()
 

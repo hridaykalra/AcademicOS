@@ -143,6 +143,11 @@ class DesktopTests(unittest.TestCase):
                 ).click()
                 self.wait_for(lambda:bool(shell.timetable.rules))
                 self.assertEqual(next(iter(shell.timetable.rules.values()))["title"],"Optics tutorial")
+                shell.tabs.setCurrentWidget(shell.reports)
+                self.wait_for(lambda:shell.reports.data is not None and shell.tabs.isEnabled())
+                self.assertIn("1 sessions finished",shell.reports.summary.text())
+                self.assertEqual(shell.reports.sessions.topLevelItemCount(),1)
+
 
 
 
