@@ -1,13 +1,13 @@
 """The selected workspace's daily checklist."""
 
-from PySide6.QtCore import QDate, Qt, Signal
+from PySide6.QtCore import QDate, QSize, Qt, Signal
 from PySide6.QtWidgets import (
     QComboBox, QDateEdit, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout,
     QLineEdit, QMessageBox, QProgressBar, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
 from ..application.tasks import local_day
-from .panels import actions_menu, button, label, panel, prepare_table
+from .panels import actions_menu, button, install_row_actions, label, panel, prepare_table
 from .plans import stamp
 
 
@@ -130,42 +130,47 @@ class TodayPage(QWidget):
         self.checklist, tasks = panel("Study checklist")
         self.task_hint = label()
         tasks.addWidget(self.task_hint)
-        self.tasks = prepare_table(QTreeWidget(), ["Task", "Due", "Subject"], [105, 130],
-                                   hierarchy=True, minimum=130)
+        self.tasks = prepare_table(QTreeWidget(), ["Task", "Due", "Subject"], [146, 130],
+                                   hierarchy=True, minimum=72)
         self.tasks.setAccessibleName("Today and overdue tasks")
         self.tasks.itemChanged.connect(self.mark_task)
+        self.tasks.itemExpanded.connect(lambda _: self.fit_checklist())
+        self.tasks.itemCollapsed.connect(lambda _: self.fit_checklist())
         self.tasks.currentItemChanged.connect(self.update_actions)
         self.tasks.itemActivated.connect(lambda *_: self.open_selected())
         tasks.addWidget(self.tasks)
         self.task_actions, actions = actions_menu(self, (
             ("Open in FocusForge", self.focus_selected),
-            ("Edit task", self.open_selected),
-            ("Delete task", self.remove_selected),
+            ("Edit task…", self.open_selected),
+            ("Complete", self.toggle_selected),
+            ("Mark topic covered", self.complete_and_cover),
+            ("Delete task…", self.remove_selected),
         ), "Task actions")
-        self.focus_action = actions[0]
+        self.focus_action, _, self.toggle_action, self.cover_action, _ = actions
+        install_row_actions(self.tasks, self.task_actions.menu(),
+                            lambda item: bool(item.data(0, Qt.ItemDataRole.UserRole)),
+                            self.open_selected)
         self.cover_button = button("Complete & mark topic covered", self.complete_and_cover)
         task_controls = QHBoxLayout()
         task_controls.addWidget(self.task_actions)
         task_controls.addWidget(self.cover_button)
         task_controls.addStretch()
         tasks.addLayout(task_controls)
-        layout.addWidget(self.checklist, 2)
+        layout.addWidget(self.checklist)
 
         self.suggestion_panel, suggestions = panel()
-        suggestion_header = QHBoxLayout()
-        suggestion_header.addWidget(label("Suggested from your syllabus", "SectionTitle"), 1)
-        self.suggest_button = button("Add to Today", self.add_selected)
-        suggestion_header.addWidget(self.suggest_button)
-        suggestions.addLayout(suggestion_header)
-        self.suggestions = prepare_table(QTreeWidget(), ["Topic", "Subject and unit"], [250], minimum=92)
-        self.suggestions.setMaximumHeight(120)
+        suggestions.addWidget(label("Suggested from your syllabus", "SectionTitle"))
+        self.suggestions = prepare_table(QTreeWidget(), ["Topic", "Subject and unit", ""], [230, 108], minimum=74)
         self.suggestions.setAccessibleName("Suggested unfinished topics")
-        self.suggestions.itemActivated.connect(lambda *_: self.add_selected())
+        self.suggestions.itemActivated.connect(lambda item, _: self.add_suggested(item))
         suggestions.addWidget(self.suggestions)
-        self.suggestions.currentItemChanged.connect(
-            lambda item, _: self.suggest_button.setEnabled(item is not None))
-        self.suggest_button.setEnabled(False)
+        self.suggestion_feedback = label()
+        self.suggestion_feedback.hide()
+        suggestions.addWidget(self.suggestion_feedback)
+        self.pending_suggestion = None
+        self.suggestion_focus_row = None
         layout.addWidget(self.suggestion_panel)
+        layout.addStretch()
         self.primary_signal = self.open_workspace
         self.checklist.hide()
         self.suggestion_panel.hide()
@@ -193,8 +198,12 @@ class TodayPage(QWidget):
         self.task_actions.setEnabled(bool(row))
         self.focus_action.setEnabled(bool(row and row["can_cover"]))
         self.cover_button.setVisible(bool(row and row["can_cover"]))
+        self.cover_action.setVisible(bool(row and row["can_cover"]))
+        self.toggle_action.setText("Reopen" if row and row["done"] else "Complete")
         if row and row["can_cover"]:
-            self.cover_button.setText("Mark topic covered" if row["done"] else "Complete & mark topic covered")
+            text = "Mark topic covered" if row["done"] else "Complete & mark topic covered"
+            self.cover_button.setText(text)
+            self.cover_action.setText(text)
 
     def open_selected(self):
         if row := self.selected():
@@ -215,9 +224,26 @@ class TodayPage(QWidget):
         if row and column == 0:
             self.task_state.emit(row["id"], item.checkState(0) == Qt.CheckState.Checked, False)
 
-    def add_selected(self):
-        if item := self.suggestions.currentItem():
-            self.add_suggestion.emit(item.data(0, Qt.ItemDataRole.UserRole))
+    def fit_checklist(self):
+        groups = getattr(self, "groups", {}).values()
+        count = self.tasks.topLevelItemCount() + sum(group.childCount() for group in groups if group.isExpanded())
+        self.tasks.setFixedHeight(min(290, max(72, 38 + 25 * count)))
+
+    def toggle_selected(self):
+        if row := self.selected():
+            self.task_state.emit(row["id"], not row["done"], False)
+
+    def add_suggested(self, item):
+        self.pending_suggestion = (item.data(0, Qt.ItemDataRole.UserRole), item.text(0))
+        self.suggestion_focus_row = self.suggestions.indexOfTopLevelItem(item)
+        self.add_suggestion.emit(self.pending_suggestion[0])
+
+    def suggestion_added(self, topic, error):
+        pending = self.pending_suggestion
+        if pending and pending[0] == topic:
+            self.pending_suggestion = None
+            self.suggestion_feedback.setText(error or f"Added {pending[1]} to Today.")
+            self.suggestion_feedback.show()
 
     def refresh(self, workspace, daily, coverage, block, focus):
         records, active = workspace
@@ -242,7 +268,7 @@ class TodayPage(QWidget):
         self.primary.setText(options[0])
         self.primary_signal = options[1]
         self.checklist.setVisible(active is not None)
-        self.suggestion_panel.setVisible(bool(suggestions))
+        self.suggestion_panel.setVisible(bool(suggestions) or self.suggestion_feedback.isVisible())
         self.study_tools.setVisible(bool(subjects))
         self.next_block = block if focus is None else None
         if focus:
@@ -275,6 +301,8 @@ class TodayPage(QWidget):
                 section.setExpanded(expanded.get(group, False))
                 self.groups[group] = section
             due = "Today" if row["due_date"] == today else row["due_date"]
+            if not row["done"] and row["due_date"] < today:
+                due = f"Overdue · {due}"
             item = QTreeWidgetItem([row["title"], due, row["subject_name"] or ""])
             item.setData(0, Qt.ItemDataRole.UserRole, row)
             item.setCheckState(0, Qt.CheckState.Checked if row["done"] else Qt.CheckState.Unchecked)
@@ -289,11 +317,23 @@ class TodayPage(QWidget):
                     self.groups[group].setExpanded(True)
                 self.tasks.setCurrentItem(item)
         self.tasks.blockSignals(False)
+        self.fit_checklist()
         self.update_actions()
         self.suggestions.clear()
         for row in suggestions:
             item = QTreeWidgetItem([row["title"], f"{row['subject_name']} · {row['unit_title']}"])
             item.setData(0, Qt.ItemDataRole.UserRole, row["id"])
+            item.setSizeHint(2, QSize(108, 34))
             self.suggestions.addTopLevelItem(item)
-        if suggestions:
-            self.suggestions.setCurrentItem(self.suggestions.topLevelItem(0))
+            add = button("Add to Today", lambda checked=False, item=item: self.add_suggested(item))
+            add.setAccessibleName(f"Add {row['title']} to Today")
+            self.suggestions.setItemWidget(item, 2, add)
+        self.suggestions.setVisible(bool(suggestions))
+        self.suggestions.setFixedHeight(38 + 34 * len(suggestions))
+        if self.suggestion_focus_row is not None:
+            if suggestions:
+                next_row = min(self.suggestion_focus_row, len(suggestions) - 1)
+                self.suggestions.itemWidget(self.suggestions.topLevelItem(next_row), 2).setFocus()
+            else:
+                self.tasks.setFocus()
+            self.suggestion_focus_row = None

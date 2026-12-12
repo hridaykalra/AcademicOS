@@ -11,7 +11,7 @@ os.environ["QT_QPA_PLATFORM"] = "offscreen"
 os.environ.pop("QT_QPA_PLATFORMTHEME", None)
 
 from PySide6.QtCore import QTimer, Qt
-from PySide6.QtGui import QAccessible
+from PySide6.QtGui import QAccessible, QContextMenuEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QCheckBox, QFileDialog, QInputDialog, QMessageBox
 
@@ -374,7 +374,7 @@ class DesktopTests(unittest.TestCase):
                 self.assertIn("1 of 5", shell.today.coverage.text())
                 self.assertEqual(shell.today.selected()["topic"], topic_id)
 
-                shell.today.suggest_button.click()
+                shell.today.suggestions.itemWidget(shell.today.suggestions.topLevelItem(0), 2).click()
                 self.wait_for(lambda: shell.navigation.isEnabled() and len(read_tasks(database, first)[0]) == 2)
                 actions["New task"].trigger()
                 self.wait_for(lambda: current_dialog(shell, TaskDialog) is not None)
@@ -384,14 +384,33 @@ class DesktopTests(unittest.TestCase):
                 save(task)
                 self.wait_for(lambda: shell.navigation.isEnabled() and len(read_tasks(database, first)[0]) == 3)
                 self.assertEqual(shell.today.tasks.topLevelItem(0).text(0), "Submit assignment")
-                shell.today.tasks.setCurrentItem(shell.today.tasks.topLevelItem(0))
-                shell.today.open_selected()
+                checklist = shell.today.tasks
+                target = checklist.topLevelItem(0)
+                other = checklist.topLevelItem(1)
+                other_title = other.text(0)
+                checklist.setCurrentItem(other)
+                location = checklist.visualItemRect(target).center()
+                event = QContextMenuEvent(QContextMenuEvent.Reason.Mouse, location,
+                                          checklist.viewport().mapToGlobal(location))
+                QApplication.sendEvent(checklist.viewport(), event)
+                menu = shell.today.task_actions.menu()
+                self.assertTrue(menu.isVisible())
+                self.assertIs(checklist.currentItem(), target)
+                edit = next(action for action in menu.actions() if action.text() == "Edit task…")
+                QTest.mouseClick(menu, Qt.MouseButton.LeftButton, pos=menu.actionGeometry(edit).center())
                 self.wait_for(lambda: current_dialog(shell, TaskDialog) is not None)
                 task = current_dialog(shell, TaskDialog)
+                self.assertEqual(task.title.text(), "Submit assignment")
                 task.title.setText("Submit lab assignment")
                 save(task)
                 self.wait_for(lambda: shell.navigation.isEnabled() and
                               shell.today.tasks.topLevelItem(0).text(0) == "Submit lab assignment")
+                self.assertEqual(checklist.topLevelItem(1).text(0), other_title)
+                checklist.setFocus()
+                QTest.keyClick(checklist, Qt.Key.Key_F2)
+                self.wait_for(lambda: current_dialog(shell, TaskDialog) is not None)
+                current_dialog(shell, TaskDialog).reject()
+                self.wait_for(shell.navigation.isEnabled)
                 shell.today.tasks.currentItem().setCheckState(0, Qt.CheckState.Checked)
                 self.wait_for(lambda: shell.navigation.isEnabled() and shell.today.selected()["done"])
                 shell.today.tasks.currentItem().setCheckState(0, Qt.CheckState.Unchecked)

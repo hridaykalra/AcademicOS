@@ -20,7 +20,7 @@ from ..application.workspace import archive_record, rename_subject
 from ..domain.outline import draft_pasted_syllabus, parse_outline, split_topic_text
 
 
-from .panels import ResponsiveSplit, actions_menu, button, label, panel, prepare_table
+from .panels import ResponsiveSplit, actions_menu, button, install_row_actions, label, panel, prepare_table
 
 
 COVERAGE = {"pending": "Not started", "active": "Studying", "covered": "Covered"}
@@ -455,6 +455,9 @@ class SyllabusPage(QWidget):
         for control in (self.change, self.review, self.history, self.import_button):
             control.setParent(self)
             control.hide()
+        install_row_actions(self.tree, self.more.menu(),
+                            lambda item: bool(item.data(0, Qt.ItemDataRole.UserRole + 1)),
+                            self.rename_node)
         self.add_today = button("Add to Today", lambda: self.topic_requested.emit(self.selected()[0]))
         detail_layout.addWidget(self.add_today)
         self.study_topic = button("Open in FocusForge", self.open_topic_focus)
@@ -719,7 +722,9 @@ class SyllabusPage(QWidget):
             action.setEnabled(node is not None)
         item = self.tree.currentItem()
         self.editing[2].setEnabled(bool(node and node[0] == "unit"))
+        self.editing[1].setVisible(bool(topic))
         self.editing[1].setEnabled(self.can_split_topic())
+        self.editing[0].setText("Rename topic…" if topic else "Rename unit…")
         self.more.setEnabled(node is not None)
         self.history.setEnabled(topic is not None)
         leaf = bool(topic and topic[2])

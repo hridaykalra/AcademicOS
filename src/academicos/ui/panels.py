@@ -1,6 +1,6 @@
 """Shared presentation for structured pages and their contextual actions."""
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEvent, QObject, Qt
 from PySide6.QtWidgets import (
     QBoxLayout, QFrame, QHeaderView, QLabel, QMenu, QPushButton, QSizePolicy, QVBoxLayout,
 )
@@ -82,3 +82,41 @@ class ResponsiveSplit(QFrame):
         self.detail.setMaximumWidth(320 if wide else 16_777_215)
         self.detail.setMinimumWidth(245 if wide else 0)
         super().resizeEvent(event)
+
+
+def install_row_actions(tree, menu, is_row, edit):
+    """Use the pointer row for mouse actions and the focused row for shortcuts."""
+    def show(position):
+        item = tree.itemAt(position)
+        if item is not None and is_row(item):
+            tree.setCurrentItem(item)
+            menu.popup(tree.viewport().mapToGlobal(position))
+
+    def show_current():
+        item = tree.currentItem()
+        if item is not None and is_row(item):
+            tree.scrollToItem(item)
+            show(tree.visualItemRect(item).center())
+
+    tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+    tree.customContextMenuRequested.connect(show)
+    class RowKeys(QObject):
+        def eventFilter(self, watched, event):
+            if event.type() != QEvent.Type.KeyPress:
+                return False
+            item = tree.currentItem()
+            if item is None or not is_row(item):
+                return False
+            if event.key() == Qt.Key.Key_F2:
+                edit()
+                return True
+            if event.key() == Qt.Key.Key_Menu or (
+                event.key() == Qt.Key.Key_F10 and event.modifiers() == Qt.KeyboardModifier.ShiftModifier
+            ):
+                show_current()
+                return True
+            return False
+
+    tree.row_keys = RowKeys(tree)
+    tree.installEventFilter(tree.row_keys)
+    tree.viewport().installEventFilter(tree.row_keys)

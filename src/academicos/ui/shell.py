@@ -276,6 +276,7 @@ class Shell(QMainWindow):
 
     def add_syllabus_task(self, topic):
         def added(_, error):
+            self.today.suggestion_added(topic, error)
             if not error:
                 QTimer.singleShot(0, lambda: self.statusBar().showMessage("Topic added to Today", 3500))
         self.write(add_topic_task, (self.active_workspace, topic), added)
@@ -639,8 +640,10 @@ class Shell(QMainWindow):
         workspace, daily, deadline, coverage, block, focus = snapshot
         self.arm_plan_timer(deadline)
         self.editor.refresh(workspace)
-        self.today.refresh(workspace, daily, coverage, block, focus)
         records,active=workspace
+        if active != self.active_workspace:
+            self.today.suggestion_feedback.hide()
+        self.today.refresh(workspace, daily, coverage, block, focus)
         self.active_subjects = [row for row in records["subject"] if row.parent == active and not row.archived]
         if active != self.active_workspace:
             self.active_workspace=active

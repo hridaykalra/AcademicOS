@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.0 development build
+
+- Browse the full subject library and open a single syllabus on demand.
+- Review pasted topics as editable rows. Separate lists on commas, full stops and semicolons, and split previously saved topics while retaining their history.
+- Right-click a checklist item to edit or change its status. Add each Today suggestion directly from its row.
+
 ## 0.6.0 development build
 
 - Open Study Plan and FocusForge directly from the workspace sidebar.
