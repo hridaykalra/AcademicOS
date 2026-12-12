@@ -20,6 +20,7 @@ from academicos.ui.materials import MaterialDialog
 from academicos.ui.plans import ExamDialog
 from academicos.ui.shell import Shell
 from academicos.ui.syllabus import OutlineDialog
+from academicos.ui.timetable import ClassDialog
 from academicos.ui.workspace import RecordDialog
 
 
@@ -132,6 +133,17 @@ class DesktopTests(unittest.TestCase):
                 self.assertEqual(shell.coursework.tree.topLevelItem(0).text(2),"Practical")
                 shell.tabs.setCurrentIndex(0)
                 self.wait_for(lambda:"Measure focal length" in shell.due_coursework.topLevelItem(0).text(0))
+                shell.tabs.setCurrentWidget(shell.timetable)
+                self.wait_for(shell.timetable.buttons[0].isEnabled)
+                shell.timetable.buttons[0].click()
+                class_form=shell.timetable.findChild(ClassDialog)
+                class_form.title.setText("Optics tutorial")
+                class_form.findChild(QDialogButtonBox).button(
+                    QDialogButtonBox.StandardButton.Save
+                ).click()
+                self.wait_for(lambda:bool(shell.timetable.rules))
+                self.assertEqual(next(iter(shell.timetable.rules.values()))["title"],"Optics tutorial")
+
 
 
 

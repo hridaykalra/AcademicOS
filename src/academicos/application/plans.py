@@ -2,7 +2,7 @@
 
 from contextlib import closing
 from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, timedelta
 import json
 from math import ceil
 from statistics import median
@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 
 from .revisions import calendar_zone
 from .syllabus import _verify_subject, active_leaf_subject
+from ..domain.calendar import local_minute as _local
 from ..engines.planner import Work, allocate, subtract, union
 from ..storage.database import connect
 
@@ -25,17 +26,6 @@ class Preview:
     remaining: tuple
     conflicts: tuple
     retained: tuple
-
-
-def _local(day, wall, zone):
-    naive = datetime.combine(day, time()) + timedelta(minutes=wall)
-    for offset in range(1441):
-        candidate = naive + timedelta(minutes=offset)
-        value = candidate.replace(tzinfo=zone, fold=0)
-        epoch = int(value.timestamp())
-        if datetime.fromtimestamp(epoch, zone).replace(tzinfo=None) == candidate:
-            return epoch // 60
-    raise ValueError("This local date cannot be represented in the selected time zone.")
 
 
 def _date(minute, zone):
@@ -242,6 +232,10 @@ def make_preview(database, semester, preferred=25, now=None):
             cutoff = _local(date.fromisoformat(exam["exam_date"]), exam["wall_min"],
                             ZoneInfo(exam["zone"]))
             busy.append((cutoff, cutoff + 120))
+        from .timetable import class_occurrences
+        busy.extend((meeting.start // 60, meeting.end // 60)
+                    for meeting in class_occurrences(db, first - timedelta(days=1), last + timedelta(days=1))
+                    if not meeting.cancelled)
         free = subtract(free, busy)
         candidates, issues = _work(db, semester, exams, today, now, last, zone)
         by_key = {(w.topic, w.purpose): w for w in candidates}

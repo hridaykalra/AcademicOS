@@ -16,12 +16,15 @@ from PySide6.QtWidgets import (
     QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
+from ..adapters.ical import render_calendar, write_calendar
+from ..application.calendar_export import calendar_items
 from ..application.coursework import deliver_coursework_reminders, read_coursework, upcoming_coursework
 from ..application.materials import read_materials
 from ..application.revisions import backfill, calendar_zone, read_revisions
 from ..application.plans import expire_blocks, make_preview, next_block_expiry, read_plan, next_study_block
 from ..application.study import Sample, read_study, recover, start
 from ..application.syllabus import read_note, read_syllabus, topic_history
+from ..application.timetable import read_timetable
 from ..application.workspace import Workspace
 from ..storage.backup import activate_restore, export_profile, stage_restore
 from .coursework import CourseworkPage, deadline_label
@@ -29,6 +32,7 @@ from .focus import FocusPage
 from .materials import MaterialsPage
 from .plans import PlanPage, stamp
 from .syllabus import SyllabusPage
+from .timetable import TimetablePage
 from .workspace import WorkspacePage
 
 
@@ -115,6 +119,11 @@ class Shell(QMainWindow):
         self.coursework.write_requested.connect(self.write)
         self.coursework.material_requested.connect(self.open_coursework_materials)
         self.tabs.addTab(self.coursework,"Coursework")
+        self.timetable=TimetablePage()
+        self.timetable.load_requested.connect(self.load_timetable)
+        self.timetable.write_requested.connect(self.write)
+        self.timetable.export_requested.connect(self.export_calendar)
+        self.tabs.addTab(self.timetable,"Timetable")
         self.reminder_timer = QTimer(self)
         self.reminder_timer.setSingleShot(True)
         self.reminder_timer.timeout.connect(self.check_coursework_reminders)
@@ -262,6 +271,36 @@ class Shell(QMainWindow):
                 self.show_reminders(reminders)
         self.submit(query,loaded)
 
+    def load_timetable(self,first,last):
+        def loaded(data,error):
+            if error:
+                self.statusBar().showMessage(error)
+            else:
+                self.timetable.refresh(data)
+        self.submit(lambda:read_timetable(self.workspace.database,first,last),loaded)
+
+    def export_calendar(self,semester,first,last,types):
+        def preview(events,error):
+            if error:
+                self.statusBar().showMessage(error)
+                return
+            if not events:
+                QMessageBox.information(self,"Calendar export","No events match this date range.")
+                return
+            shown="\n".join(event.label for event in events[:5])
+            if QMessageBox.question(self,"Export calendar?",f"{len(events)} events from {first} to {last}."
+                    f"\n\n{shown}\n\nExport this calendar snapshot?")!=QMessageBox.StandardButton.Yes:
+                return
+            filename,_=QFileDialog.getSaveFileName(self,"Export calendar","AcademicOS.ics",
+                                                  "iCalendar (*.ics)")
+            if filename:
+                path=Path(filename)
+                if not path.suffix:
+                    path=path.with_suffix(".ics")
+                self.submit(lambda:write_calendar(path,render_calendar(events,int(time()))),
+                            lambda _,error:self.statusBar().showMessage(error or "Calendar exported."))
+        self.submit(lambda:calendar_items(self.workspace.database,semester,first,last,types),preview)
+
     def page_changed(self, index):
         if self.tabs.widget(index) is self.syllabus:
             self.load_syllabus(self.syllabus.subject.currentData())
@@ -273,6 +312,8 @@ class Shell(QMainWindow):
             self.materials.load()
         elif self.tabs.widget(index) is self.coursework:
             self.load_coursework()
+        elif self.tabs.widget(index) is self.timetable:
+            self.timetable.load()
         elif index == 0:
             self.read_workspace()
 
@@ -401,6 +442,8 @@ class Shell(QMainWindow):
                     self.materials.load()
                 elif self.tabs.currentWidget() is self.coursework:
                     self.load_coursework()
+                elif self.tabs.currentWidget() is self.timetable:
+                    self.timetable.load()
                 else:
                     self.read_workspace()
         self.submit(lambda: self.workspace.write(command, *args), done)

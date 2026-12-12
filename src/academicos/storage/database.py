@@ -266,6 +266,34 @@ MIGRATIONS = (
             resource,subject,coalesce(topic,0),coalesce(coursework,0))""",
         "CREATE INDEX links_by_coursework ON resource_link(coursework)",
     )),
+    Migration(9, (
+        """CREATE TABLE class_rule (
+            id INTEGER PRIMARY KEY, subject INTEGER NOT NULL REFERENCES subject(id),
+            title TEXT NOT NULL CHECK (trim(title) <> ''), location TEXT,
+            weekday INTEGER NOT NULL CHECK (weekday BETWEEN 1 AND 7),
+            start_min INTEGER NOT NULL, end_min INTEGER NOT NULL,
+            from_date TEXT NOT NULL, to_date TEXT NOT NULL, zone TEXT NOT NULL,
+            CHECK (start_min >= 0 AND end_min <= 1440 AND start_min < end_min),
+            CHECK (from_date <= to_date)
+        )""",
+        "CREATE INDEX class_rules_by_subject ON class_rule(subject,from_date,to_date)",
+        """CREATE TABLE class_exception (
+            class_rule INTEGER NOT NULL REFERENCES class_rule(id),
+            original_date TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('cancel','move')),
+            replacement_date TEXT, start_min INTEGER, end_min INTEGER,
+            PRIMARY KEY (class_rule,original_date),
+            CHECK ((kind='cancel' AND replacement_date IS NULL AND start_min IS NULL AND end_min IS NULL)
+                OR (kind='move' AND replacement_date IS NOT NULL AND start_min IS NOT NULL
+                    AND end_min IS NOT NULL AND start_min >= 0 AND end_min <= 1440 AND start_min < end_min))
+        )""",
+        "CREATE INDEX moved_class_dates ON class_exception(replacement_date)",
+        """CREATE TABLE attendance (
+            class_rule INTEGER NOT NULL REFERENCES class_rule(id), original_date TEXT NOT NULL,
+            mark TEXT NOT NULL CHECK (mark IN ('present','absent','excused')),
+            updated_utc INTEGER NOT NULL, PRIMARY KEY (class_rule,original_date)
+        )""",
+        "INSERT INTO setting(key,value_json) VALUES ('calendar_export_id',json_quote(lower(hex(randomblob(16)))))",
+    )),
 )
 
 

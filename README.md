@@ -33,7 +33,8 @@ academicos
 6. Record an optional outcome in **FocusForge**. The revision queue appears on Today.
 7. In **Materials**, add a web link, reference an existing file, or keep a managed copy. Use **Subjects → Add or import outline** to review PDF, DOCX, or text syllabi. Digital PDF import requires Poppler. For scanned PDFs, paste OCR text into the review editor.
 8. In **Coursework**, add an assignment or practical. Set a deadline and an optional reminder. Link a supporting file from the **Materials** editor.
-9. Use **Data → Export backup** to save a ZIP. To replace the current workspace, use **Restore backup**, review the record counts and confirm. Managed copies travel with the backup. External file references may need to be relinked. The prior database is retained locally.
+9. In **Timetable**, schedule recurring classes, move or cancel individual meetings, and mark attendance. Classes reserve study time in Plan. Use **Export calendar** for a dated snapshot of selected classes, exams, deadlines or planned study.
+10. Use **Data → Export backup** to save a ZIP. To replace the current workspace, use **Restore backup**, review the record counts and confirm. Managed copies travel with the backup. External file references may need to be relinked. The prior database is retained locally.
 
 The profile lives in `$XDG_DATA_HOME/academicos` or `~/.local/share/academicos`. The ZIP contains readable academic data. Keep it somewhere private.
 
