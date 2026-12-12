@@ -4,6 +4,9 @@ import unittest
 from unittest.mock import patch
 from zipfile import ZipFile
 
+from academicos.application.coursework import (
+    read_coursework, save_coursework, due_instant, deliver_coursework_reminders,
+)
 from academicos.application.materials import material_target, read_materials, save_material
 from academicos.application.syllabus import (
     accept_outline, add_child, archive_node, edit_node, move_node, read_note,
@@ -176,6 +179,27 @@ class WorkspaceTests(unittest.TestCase):
         text.unlink()
         with self.assertRaisesRegex(ValueError,"missing"):
             material_target(self.profile,read_materials(self.database,subject)[-1][0])
+
+    def test_coursework_deadline_reminder_and_supporting_material(self):
+        self.populate()
+        write=self.workspace.write
+        subject=self.workspace.snapshot()[0]["subject"][0].id
+        task=write(save_coursework,None,subject,"practical","Measure focal length",
+                   "2026-12-18",None,"open","Bring a ruler",60)
+        write(save_material,self.profile,None,subject,None,"Guide","web",
+              "https://example.org/lab","lab",task)
+        row=read_coursework(self.database)[1][0]
+        self.assertEqual(row["materials"],["Guide"])
+        self.assertEqual(read_materials(self.database,subject,"focal")[-1][0]["coursework"],task)
+        due=due_instant(row)
+        self.assertEqual(write(deliver_coursework_reminders,due-3601),(0,due-3600))
+        self.assertEqual(write(deliver_coursework_reminders,due-3600),(1,None))
+        self.assertEqual(write(deliver_coursework_reminders,due),(0,None))
+        for status in ("finished","submitted"):
+            write(save_coursework,task,subject,"practical","Measure focal length",
+                  "2026-12-19",None,status,"",60)
+            self.assertEqual(write(deliver_coursework_reminders,due+86400),(0,None))
+            self.assertEqual(read_coursework(self.database)[1][0]["status"],status)
 
     def test_unexpected_archive_member_never_changes_current_profile(self):
         archive = self.profile / "untrusted.zip"

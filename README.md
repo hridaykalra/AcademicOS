@@ -31,7 +31,9 @@ academicos
 4. Open **Subjects**, choose the subject and select **Add or import outline**. Review the indented text and tree preview before saving. Select a leaf to update coverage or inspect its history.
 5. In **Plan**, add exams and study hours. Generate a preview, check unscheduled work, then apply it. Start a saved block from Today or the agenda.
 6. Record an optional outcome in **FocusForge**. The revision queue appears on Today.
-7. Use **Data → Export backup** to save a ZIP. To replace the current workspace, use **Restore backup**, review the record counts and confirm. The prior database is retained locally.
+7. In **Materials**, add a web link, reference an existing file, or keep a managed copy. Use **Subjects → Add or import outline** to review PDF, DOCX, or text syllabi. Digital PDF import requires Poppler. For scanned PDFs, paste OCR text into the review editor.
+8. In **Coursework**, add an assignment or practical. Set a deadline and an optional reminder. Link a supporting file from the **Materials** editor.
+9. Use **Data → Export backup** to save a ZIP. To replace the current workspace, use **Restore backup**, review the record counts and confirm. Managed copies travel with the backup. External file references may need to be relinked. The prior database is retained locally.
 
 The profile lives in `$XDG_DATA_HOME/academicos` or `~/.local/share/academicos`. The ZIP contains readable academic data. Keep it somewhere private.
 

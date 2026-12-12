@@ -242,6 +242,30 @@ MIGRATIONS = (
         )""",
         "CREATE INDEX resources_by_tag ON resource_tag(tag)",
     )),
+    Migration(8, (
+        """CREATE TABLE coursework (
+            id INTEGER PRIMARY KEY, subject INTEGER NOT NULL REFERENCES subject(id),
+            kind TEXT NOT NULL CHECK (kind IN ('assignment','practical')),
+            title TEXT NOT NULL CHECK (trim(title) <> ''), due_date TEXT,
+            wall_min INTEGER CHECK (due_date IS NOT NULL AND wall_min BETWEEN 0 AND 1439),
+            zone TEXT NOT NULL,
+            status TEXT NOT NULL CHECK (status IN ('open','in_progress','finished','submitted')),
+            detail TEXT, reminder_lead_min INTEGER CHECK (
+                due_date IS NOT NULL AND reminder_lead_min BETWEEN 0 AND 10080
+            ), archived INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0,1))
+        )""",
+        "CREATE INDEX coursework_by_subject ON coursework(subject,status,due_date)",
+        """CREATE TABLE reminder_delivery (
+            key TEXT PRIMARY KEY NOT NULL, scheduled_utc INTEGER NOT NULL,
+            delivered_utc INTEGER NOT NULL
+        )""",
+        """ALTER TABLE resource_link ADD COLUMN coursework INTEGER REFERENCES coursework(id)
+            CHECK (coursework IS NULL OR topic IS NULL)""",
+        "DROP INDEX distinct_resource_link",
+        """CREATE UNIQUE INDEX distinct_resource_link ON resource_link(
+            resource,subject,coalesce(topic,0),coalesce(coursework,0))""",
+        "CREATE INDEX links_by_coursework ON resource_link(coursework)",
+    )),
 )
 
 

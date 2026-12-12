@@ -13,7 +13,7 @@ from ..application.materials import material_target, remove_material, save_mater
 
 
 class MaterialDialog(QDialog):
-    def __init__(self, row, topics, parent):
+    def __init__(self, row, topics, coursework, parent):
         super().__init__(parent)
         self.setWindowTitle("Edit material" if row else "Add material")
         row = row or {}
@@ -32,13 +32,19 @@ class MaterialDialog(QDialog):
         browse = QPushButton("Choose &file")
         browse.clicked.connect(self.browse)
         self.topic = QComboBox()
-        self.topic.addItem("Subject only",None)
+        self.topic.addItem("Subject only",(None,None))
         for key, title in topics:
-            self.topic.addItem(title,key)
-        self.topic.setCurrentIndex(max(0,self.topic.findData(row.get("topic"))))
+            self.topic.addItem(f"Topic · {title}",(key,None))
+        for key,title in coursework:
+            self.topic.addItem(f"Coursework · {title}",(None,key))
+        selected=(row.get("topic"),row.get("coursework"))
+        for index in range(self.topic.count()):
+            if tuple(self.topic.itemData(index))==selected:
+                self.topic.setCurrentIndex(index)
+                break
         self.tags = QLineEdit(row.get("tags",""))
         for label, widget in (("&Title",self.title),("&Source",self.kind),
-                              ("Path or &URL",self.locator),("",browse),("&Topic",self.topic),
+                              ("Path or &URL",self.locator),("",browse),("&Linked to",self.topic),
                               ("Tags (comma separated)",self.tags)):
             form.addRow(label,widget)
         self.error = QLabel()
@@ -70,6 +76,7 @@ class MaterialsPage(QWidget):
         super().__init__()
         self.profile = profile
         self.topics = []
+        self.coursework = []
         layout = QVBoxLayout(self)
         controls = QGridLayout()
         self.subject = QComboBox()
@@ -90,7 +97,7 @@ class MaterialsPage(QWidget):
         layout.addWidget(self.hint)
         self.tree = QTreeWidget()
         self.tree.setAccessibleName("Study materials")
-        self.tree.setHeaderLabels(["Title","Type","Topic","Tags"])
+        self.tree.setHeaderLabels(["Title","Type","Linked to","Tags"])
         self.tree.setColumnWidth(0,250)
         self.tree.itemActivated.connect(lambda *_: self.open_selected())
         self.tree.currentItemChanged.connect(self.enable_actions)
@@ -123,7 +130,7 @@ class MaterialsPage(QWidget):
         self.load_requested.emit(self.subject.currentData(),self.search.text())
 
     def refresh(self,data):
-        subjects, subject, self.topics, rows = data
+        subjects, subject, self.topics, rows, self.coursework = data
         self.subject.blockSignals(True)
         self.subject.clear()
         for key,name,semester in subjects:
@@ -133,7 +140,7 @@ class MaterialsPage(QWidget):
         self.tree.clear()
         labels = {"managed":"Managed copy","path":"File reference","web":"Web link"}
         for row in rows:
-            item = QTreeWidgetItem([row["title"],labels[row["kind"]],row["topic_title"] or "",row["tags"]])
+            item = QTreeWidgetItem([row["title"],labels[row["kind"]],row["topic_title"] or row["coursework_title"] or "",row["tags"]])
             item.setData(0,Qt.ItemDataRole.UserRole,row)
             self.tree.addTopLevelItem(item)
         self.hint.setText(f"{len(rows)} materials" if subjects else "Create a subject in Workspace first.")
@@ -143,7 +150,7 @@ class MaterialsPage(QWidget):
         subject = self.subject.currentData()
         if subject is None:
             return
-        dialog = MaterialDialog(row,self.topics,self)
+        dialog = MaterialDialog(row,self.topics,self.coursework,self)
 
         def accepted():
             def done(_,error):
@@ -152,9 +159,10 @@ class MaterialsPage(QWidget):
                     dialog.open()
                 else:
                     dialog.deleteLater()
+            topic,coursework=dialog.topic.currentData()
             self.write_requested.emit(save_material,(
-                self.profile,dialog.key,subject,dialog.topic.currentData(),dialog.title.text(),
-                dialog.kind.currentData(),dialog.locator.text(),dialog.tags.text(),
+                self.profile,dialog.key,subject,topic,dialog.title.text(),
+                dialog.kind.currentData(),dialog.locator.text(),dialog.tags.text(),coursework,
             ),done)
         dialog.accepted.connect(accepted)
         dialog.rejected.connect(dialog.deleteLater)

@@ -14,6 +14,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialogButtonBox
 
 from academicos.storage.database import initialize
+from academicos.ui.coursework import CourseworkDialog
 from academicos.ui.focus import OutcomeDialog
 from academicos.ui.materials import MaterialDialog
 from academicos.ui.plans import ExamDialog
@@ -119,6 +120,19 @@ class DesktopTests(unittest.TestCase):
                     QDialogButtonBox.StandardButton.Save
                 ).click()
                 self.wait_for(lambda: shell.materials.tree.topLevelItemCount() == 1)
+                shell.tabs.setCurrentWidget(shell.coursework)
+                self.wait_for(shell.coursework.buttons[0].isEnabled)
+                shell.coursework.buttons[0].click()
+                task = shell.coursework.findChild(CourseworkDialog)
+                task.title.setText("Measure focal length")
+                task.kind.setCurrentIndex(task.kind.findData("practical"))
+                task.has_due.setChecked(True)
+                task.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Save).click()
+                self.wait_for(lambda:shell.coursework.tree.topLevelItemCount()==1)
+                self.assertEqual(shell.coursework.tree.topLevelItem(0).text(2),"Practical")
+                shell.tabs.setCurrentIndex(0)
+                self.wait_for(lambda:"Measure focal length" in shell.due_coursework.topLevelItem(0).text(0))
+
 
 
 

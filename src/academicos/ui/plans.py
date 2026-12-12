@@ -19,8 +19,8 @@ from ..application.plans import (
 from ..application.revisions import calendar_zone
 
 
-def stamp(seconds):
-    return datetime.fromtimestamp(seconds, calendar_zone()).strftime("%a %d %b %H:%M")
+def stamp(seconds, zone=None):
+    return datetime.fromtimestamp(seconds, zone or calendar_zone()).strftime("%a %d %b %H:%M")
 
 
 class ExamDialog(QDialog):
@@ -158,6 +158,7 @@ class PlanPage(QWidget):
                 ("Generate &preview", self.generate), ("&Apply preview", self.apply),
                 ("&Start block", self.start_block), ("Pin / unpin", lambda: self.change_block("pin")),
                 ("Move", lambda: self.change_block("move")), ("Skip", lambda: self.change_block("skip")),
+                ("Earlier blocks", self.more_history), ("Cancel preview", self.cancel_preview),
             ))
         self.exams, self.exam_buttons = self.make_tab("Exams", ("Exam", "Subject", "Date", "Scope"), (
             ("Add exam", lambda: self.exam_editor(None)),
@@ -175,6 +176,7 @@ class PlanPage(QWidget):
         layout = QVBoxLayout(page)
         tree = QTreeWidget()
         tree.setAccessibleName(title)
+        tree.setUniformRowHeights(True)
         tree.setHeaderLabels(columns)
         tree.setColumnWidth(0, 220)
         layout.addWidget(tree)
@@ -190,11 +192,14 @@ class PlanPage(QWidget):
         return tree, buttons
 
     @staticmethod
-    def item(tree, texts, row=None):
+    def make_item(texts, row=None):
         item = QTreeWidgetItem(list(texts))
         item.setData(0, Qt.ItemDataRole.UserRole, row)
-        tree.addTopLevelItem(item)
         return item
+
+    @classmethod
+    def item(cls,tree,texts,row=None):
+        tree.addTopLevelItem(cls.make_item(texts,row))
 
     @staticmethod
     def selected(tree):
@@ -232,11 +237,34 @@ class PlanPage(QWidget):
                 row["weekday"] - 1] if kind == "weekly" else row["local_date"])
             self.item(self.hours, (labels[kind], day, "{:02d}:{:02d}".format(*divmod(row["start_min"], 60)),
                                   "{:02d}:{:02d}".format(*divmod(row["end_min"], 60))), row)
-        for row in self.blocks:
-            self.item(self.agenda, (row["title"] or row["subject_name"], stamp(row["start_utc"]),
-                str((row["end_utc"] - row["start_utc"]) // 60),
+        self.history_limit = 100
+        self.render_agenda()
+
+    def render_agenda(self):
+        upcoming = [row for row in self.blocks if row["status"] in ("scheduled","started")]
+        historical = [row for row in self.blocks if row["status"] not in ("scheduled","started")]
+        visible = historical[-self.history_limit:] + upcoming
+        zone = calendar_zone()
+        self.agenda.clear()
+        self.agenda.addTopLevelItems([
+            self.make_item((row["title"] or row["subject_name"],stamp(row["start_utc"],zone),
+                str((row["end_utc"]-row["start_utc"])//60),
                 f"{row['status'].capitalize()} {'· Pinned ' if row['pinned'] else ''}"
-                f"· {json.loads(row['reason_json'])}"), row)
+                f"· {json.loads(row['reason_json'])}"),row)
+            for row in visible
+        ])
+        self.agenda_buttons[6].setEnabled(len(historical)>self.history_limit)
+        self.agenda_buttons[7].setEnabled(False)
+
+    def more_history(self):
+        self.history_limit += 100
+        self.render_agenda()
+
+    def cancel_preview(self):
+        self.preview = None
+        self.agenda_buttons[1].setEnabled(False)
+        self.message.setText("Generate a preview after entering exams and study hours.")
+        self.render_agenda()
 
     def dialog(self, dialog, command):
         def accepted():
@@ -277,20 +305,24 @@ class PlanPage(QWidget):
         self.preview = result
         self.key = uuid4().hex
         self.agenda.clear()
-        for row in self.blocks:
-            if row["pinned"] or row["status"] != "scheduled":
-                self.item(self.agenda, (row["title"] or row["subject_name"], stamp(row["start_utc"]),
-                    str((row["end_utc"] - row["start_utc"]) // 60), "Retained · " + row["status"]), row)
-        for block in result.allocations:
-            self.item(self.agenda, (block.work.title, stamp(block.start * 60),
-                                    str(block.end - block.start), block.reason))
-        for work in result.remaining:
-            self.item(self.agenda, (work.title, "Unscheduled", str(work.demand),
-                    f"Exam · {stamp(work.cutoff * 60)}" if work.cutoff else "Remaining work"))
+        zone = calendar_zone()
+        items = [
+            self.make_item((row["title"] or row["subject_name"],stamp(row["start_utc"],zone),
+                str((row["end_utc"]-row["start_utc"])//60),"Retained · "+row["status"]),row)
+            for row in self.blocks if row["status"]=="started" or (row["pinned"] and row["status"]=="scheduled")
+        ]
+        items.extend(self.make_item((block.work.title,stamp(block.start*60,zone),
+                     str(block.end-block.start),block.reason)) for block in result.allocations)
+        items.extend(self.make_item((work.title,"Unscheduled",str(work.demand),
+                     f"Exam · {stamp(work.cutoff*60,zone)}" if work.cutoff else "Remaining work"))
+                     for work in result.remaining)
+        self.agenda.addTopLevelItems(items)
         self.message.setText(" · ".join(result.conflicts) if result.conflicts else
             f"{len(result.allocations)} proposed blocks. "
             f"{sum(work.demand for work in result.remaining)} minutes unscheduled.")
         self.agenda_buttons[1].setEnabled(not result.conflicts)
+        self.agenda_buttons[6].setEnabled(False)
+        self.agenda_buttons[7].setEnabled(True)
 
     def apply(self):
         if self.preview is None:

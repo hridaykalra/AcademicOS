@@ -1,11 +1,11 @@
 pkgname=academicos
 pkgver=0.1.0
-pkgrel=2
+pkgrel=3
 pkgdesc='Local academic planning with integrated FocusForge'
 arch=('any')
 license=('LicenseRef-Unlicensed')
 depends=('python' 'pyside6')
-optdepends=('qt6-wayland: native Wayland support' 'poppler: PDF syllabus extraction')
+optdepends=('qt6-wayland: native Wayland support' 'poppler: PDF syllabus extraction' 'libnotify: desktop coursework reminders')
 source=("${pkgname}-${pkgver}.tar.gz")
 sha256sums=('SKIP')
 

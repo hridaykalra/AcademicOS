@@ -25,6 +25,10 @@ def validate_web(locator):
 
 def _target(db, subject, topic, coursework=None):
     _verify_subject(db, subject)
+    if coursework is not None and (topic is not None or not db.execute(
+        "SELECT 1 FROM coursework WHERE id=? AND subject=? AND archived=0",(coursework,subject)
+    ).fetchone()):
+        raise ValueError("Choose coursework belonging to this subject or a syllabus topic.")
     if topic is not None and not db.execute("""SELECT 1 FROM topic t JOIN unit u ON u.id=t.unit
         WHERE t.id=? AND u.subject=? AND t.archived=0 AND u.archived=0 AND NOT EXISTS (
             SELECT 1 FROM topic p WHERE p.id=t.parent_topic AND p.archived=1
@@ -32,8 +36,8 @@ def _target(db, subject, topic, coursework=None):
         raise ValueError("Choose a topic belonging to this subject.")
 
 
-def save_material(db, profile, resource, subject, topic, title, kind, locator, tags):
-    _target(db, subject, topic)
+def save_material(db, profile, resource, subject, topic, title, kind, locator, tags, coursework=None):
+    _target(db, subject, topic, coursework)
     title, locator = title.strip(), locator.strip()
     if not title or not locator:
         raise ValueError("Enter a title and a file or link.")
@@ -73,8 +77,8 @@ def save_material(db, profile, resource, subject, topic, title, kind, locator, t
             WHERE id=?""", (*values, resource))
         db.execute("DELETE FROM resource_link WHERE resource=?", (resource,))
         db.execute("DELETE FROM resource_tag WHERE resource=?", (resource,))
-    db.execute("INSERT INTO resource_link(resource,subject,topic) VALUES (?,?,?)",
-               (resource, subject, topic))
+    db.execute("INSERT INTO resource_link(resource,subject,topic,coursework) VALUES (?,?,?,?)",
+               (resource, subject, topic, coursework))
     for label in dict.fromkeys(part.strip() for part in tags.split(",") if part.strip()):
         normalized = label.casefold()
         db.execute("INSERT OR IGNORE INTO tag(label,normalised_label) VALUES (?,?)",
@@ -108,7 +112,7 @@ def material_target(profile, row):
     return path
 
 
-def read_materials(database, subject=None, search=""):
+def read_materials(database, subject=None, search="", *, include_coursework=False):
     with closing(connect(database)) as db:
         subjects = [tuple(r) for r in db.execute(
             "SELECT s.id,s.name,t.name " + ACTIVE_SUBJECTS + " ORDER BY t.name,s.name,s.id"
@@ -120,12 +124,19 @@ def read_materials(database, subject=None, search=""):
             JOIN unit u ON u.id=t.unit WHERE u.subject=? AND u.archived=0 AND t.archived=0
             AND NOT EXISTS (SELECT 1 FROM topic p WHERE p.id=t.parent_topic AND p.archived=1)
             ORDER BY u.position,t.position,t.id""", (subject,))]
-        rows = [dict(r) for r in db.execute("""SELECT r.*,l.topic,t.title AS topic_title,
+        rows = [dict(r) for r in db.execute("""SELECT r.*,l.topic,l.coursework,t.title AS topic_title,w.title AS coursework_title,
             coalesce((SELECT group_concat(g.label,', ') FROM resource_tag rg
                 JOIN tag g ON g.id=rg.tag WHERE rg.resource=r.id),'') AS tags
             FROM resource r JOIN resource_link l ON l.resource=r.id
-            LEFT JOIN topic t ON t.id=l.topic WHERE l.subject=?
+            LEFT JOIN topic t ON t.id=l.topic LEFT JOIN coursework w ON w.id=l.coursework
+            WHERE l.subject=?
             ORDER BY r.title,r.id""", (subject,))]
         search = search.strip().casefold()
-        return subjects, subject, topics, [r for r in rows if not search or
-            any(search in (r[key] or "").casefold() for key in ("title","tags","topic_title"))]
+        filtered = [r for r in rows if not search or any(
+            search in (r[key] or "").casefold()
+            for key in ("title","tags","topic_title","coursework_title"))]
+        if include_coursework:
+            tasks = [tuple(r) for r in db.execute("""SELECT id,title FROM coursework
+                WHERE subject=? AND archived=0 ORDER BY title,id""",(subject,))]
+            return subjects,subject,topics,filtered,tasks
+        return subjects,subject,topics,filtered

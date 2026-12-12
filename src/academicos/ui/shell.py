@@ -4,17 +4,19 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 import sqlite3
+from shutil import which
 from tempfile import TemporaryDirectory
 from time import time
 from uuid import uuid4
 from zipfile import BadZipFile
 
-from PySide6.QtCore import QTimer, Qt, Signal
+from PySide6.QtCore import QProcess, QTimer, Qt, Signal
 from PySide6.QtWidgets import (
     QFileDialog, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QPushButton, QTabWidget,
     QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
+from ..application.coursework import deliver_coursework_reminders, read_coursework, upcoming_coursework
 from ..application.materials import read_materials
 from ..application.revisions import backfill, calendar_zone, read_revisions
 from ..application.plans import expire_blocks, make_preview, next_block_expiry, read_plan, next_study_block
@@ -22,6 +24,7 @@ from ..application.study import Sample, read_study, recover, start
 from ..application.syllabus import read_note, read_syllabus, topic_history
 from ..application.workspace import Workspace
 from ..storage.backup import activate_restore, export_profile, stage_restore
+from .coursework import CourseworkPage, deadline_label
 from .focus import FocusPage
 from .materials import MaterialsPage
 from .plans import PlanPage, stamp
@@ -75,6 +78,14 @@ class Shell(QMainWindow):
         self.revision_list.setRootIsDecorated(False)
         self.revision_list.setAlternatingRowColors(True)
         layout.addWidget(self.revision_list, 1)
+        layout.addWidget(QLabel("Upcoming coursework"))
+        self.due_coursework = QTreeWidget()
+        self.due_coursework.setAccessibleName("Upcoming coursework")
+        self.due_coursework.setHeaderLabels(["Coursework","Deadline"])
+        self.due_coursework.setColumnWidth(0,360)
+        self.due_coursework.setMaximumHeight(145)
+        self.due_coursework.setRootIsDecorated(False)
+        layout.addWidget(self.due_coursework)
         self.tabs.addTab(today, "Today")
         self.editor = WorkspacePage()
         self.editor.write_requested.connect(self.write)
@@ -100,6 +111,13 @@ class Shell(QMainWindow):
         self.materials.load_requested.connect(self.load_materials)
         self.materials.write_requested.connect(self.write)
         self.tabs.addTab(self.materials,"Materials")
+        self.coursework = CourseworkPage()
+        self.coursework.write_requested.connect(self.write)
+        self.coursework.material_requested.connect(self.open_coursework_materials)
+        self.tabs.addTab(self.coursework,"Coursework")
+        self.reminder_timer = QTimer(self)
+        self.reminder_timer.setSingleShot(True)
+        self.reminder_timer.timeout.connect(self.check_coursework_reminders)
         self.tabs.currentChanged.connect(self.page_changed)
         self.plan_timer = QTimer(self)
         self.plan_timer.setSingleShot(True)
@@ -196,7 +214,53 @@ class Shell(QMainWindow):
                 self.statusBar().showMessage(error)
             else:
                 self.materials.refresh(data)
-        self.submit(lambda:read_materials(self.workspace.database,subject,search),loaded)
+        self.submit(lambda:read_materials(self.workspace.database,subject,search,
+                                          include_coursework=True),loaded)
+
+    def open_coursework_materials(self,subject):
+        self.materials.subject.blockSignals(True)
+        self.materials.subject.setCurrentIndex(self.materials.subject.findData(subject))
+        self.materials.subject.blockSignals(False)
+        self.tabs.blockSignals(True)
+        self.tabs.setCurrentWidget(self.materials)
+        self.tabs.blockSignals(False)
+        self.load_materials(subject,"")
+
+    def show_reminders(self,result):
+        count,deadline = result
+        self.reminder_timer.stop()
+        if deadline is not None:
+            self.reminder_timer.start(max(1,min(2_147_000_000,int((deadline-time())*1000)+1)))
+        if count:
+            message = f"{count} coursework reminder{'s' if count != 1 else ''} due."
+            self.statusBar().showMessage(message)
+            notifier = which("notify-send")
+            if notifier:
+                QProcess.startDetached(notifier,["--app-name=AcademicOS","AcademicOS",message])
+
+    def check_coursework_reminders(self):
+        if not self.tabs.isEnabled():
+            self.reminder_timer.start(250)
+            return
+        def loaded(result,error):
+            if error:
+                self.statusBar().showMessage(error)
+            else:
+                self.show_reminders(result)
+        self.submit(lambda:self.workspace.write(deliver_coursework_reminders,affects_plan=False),loaded)
+
+    def load_coursework(self):
+        def query():
+            return (read_coursework(self.workspace.database),
+                    self.workspace.write(deliver_coursework_reminders,affects_plan=False))
+        def loaded(result,error):
+            if error:
+                self.statusBar().showMessage(error)
+            else:
+                data,reminders=result
+                self.coursework.refresh(data)
+                self.show_reminders(reminders)
+        self.submit(query,loaded)
 
     def page_changed(self, index):
         if self.tabs.widget(index) is self.syllabus:
@@ -207,6 +271,8 @@ class Shell(QMainWindow):
             self.load_plan()
         elif self.tabs.widget(index) is self.materials:
             self.materials.load()
+        elif self.tabs.widget(index) is self.coursework:
+            self.load_coursework()
         elif index == 0:
             self.read_workspace()
 
@@ -241,14 +307,24 @@ class Shell(QMainWindow):
             semester = snapshot[1]
             return (snapshot, read_revisions(self.workspace.database, semester, limit=100),
                     next_study_block(self.workspace.database, semester),
-                    next_block_expiry(self.workspace.database))
+                    next_block_expiry(self.workspace.database),
+                    upcoming_coursework(self.workspace.database,semester),
+                    self.workspace.write(deliver_coursework_reminders,affects_plan=False))
         self.submit(query, self.show_workspace)
 
     def show_workspace(self, snapshot, error):
         if error:
             self.statusBar().showMessage(error)
             return
-        workspace, revisions, self.today_block, deadline = snapshot
+        workspace, revisions, self.today_block, deadline, coursework, reminders = snapshot
+        self.due_coursework.clear()
+        for row in coursework:
+            self.due_coursework.addTopLevelItem(QTreeWidgetItem([
+                f"{row['title']} · {row['subject_name']}",deadline_label(row),
+            ]))
+        if not coursework:
+            self.due_coursework.addTopLevelItem(QTreeWidgetItem(["No active coursework"]))
+        self.show_reminders(reminders)
         self.arm_plan_timer(deadline)
         self.next_block.setVisible(self.today_block is not None)
         if self.today_block:
@@ -323,6 +399,8 @@ class Shell(QMainWindow):
                     self.load_plan()
                 elif self.tabs.currentWidget() is self.materials:
                     self.materials.load()
+                elif self.tabs.currentWidget() is self.coursework:
+                    self.load_coursework()
                 else:
                     self.read_workspace()
         self.submit(lambda: self.workspace.write(command, *args), done)
