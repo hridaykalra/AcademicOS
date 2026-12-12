@@ -20,6 +20,8 @@ def main(argv=None) -> int:
         print("AcademicOS needs PySide6-Essentials to launch.", file=sys.stderr)
         return 1
 
+    from .application.study import recover
+    from .application.workspace import Workspace
     from .bootstrap import activation_name, activation_server, activate_existing
     from .bootstrap import profile_directory, profile_lock
     from .storage.backup import active_database, export_profile
@@ -44,6 +46,7 @@ def main(argv=None) -> int:
             initialize(database, before_upgrade=lambda: export_profile(
                 database, profile / "pre-migration.zip"
             ))
+            Workspace(database).write(recover)
             window = Shell(profile, database)
             server = activation_server(name, window.activate)
             try:

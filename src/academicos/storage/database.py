@@ -108,6 +108,47 @@ MIGRATIONS = (
         "CREATE INDEX topic_event_history ON topic_event(topic, at_utc DESC, id DESC)",
         "CREATE INDEX note_by_subject ON note(subject)",
     )),
+    Migration(4, (
+        """CREATE TABLE study_session (
+            id INTEGER PRIMARY KEY, subject INTEGER NOT NULL REFERENCES subject(id),
+            topic INTEGER REFERENCES topic(id), start_utc INTEGER NOT NULL, end_utc INTEGER,
+            state TEXT NOT NULL CHECK (state IN ('running','paused','finished','discarded')),
+            purpose TEXT NOT NULL CHECK (purpose IN ('learn','review')),
+            goal TEXT, accomplishment TEXT, last_checkpoint_utc INTEGER NOT NULL,
+            zone TEXT NOT NULL,
+            CHECK (end_utc IS NULL OR end_utc >= start_utc)
+        )""",
+        """CREATE UNIQUE INDEX study_single_active ON study_session((1))
+            WHERE state IN ('running','paused')""",
+        "CREATE INDEX study_subject_time ON study_session(subject,start_utc)",
+        "CREATE INDEX study_topic_time ON study_session(topic,start_utc)",
+        """CREATE TABLE focus_segment (
+            id INTEGER PRIMARY KEY, study_session INTEGER NOT NULL REFERENCES study_session(id),
+            start_utc INTEGER NOT NULL, end_utc INTEGER,
+            focused_seconds INTEGER NOT NULL CHECK (focused_seconds >= 0),
+            CHECK (end_utc IS NULL OR end_utc >= start_utc)
+        )""",
+        "CREATE INDEX segment_session ON focus_segment(study_session,start_utc)",
+        """CREATE UNIQUE INDEX one_open_segment ON focus_segment(study_session)
+            WHERE end_utc IS NULL""",
+        """CREATE TABLE interruption (
+            id INTEGER PRIMARY KEY, study_session INTEGER NOT NULL REFERENCES study_session(id),
+            at_utc INTEGER NOT NULL, reason TEXT
+        )""",
+        """CREATE TABLE outcome (
+            id INTEGER PRIMARY KEY, study_session INTEGER NOT NULL UNIQUE REFERENCES study_session(id),
+            recall TEXT CHECK (recall IN ('again','hard','good','easy')),
+            confidence TEXT CHECK (confidence IN ('low','medium','high')),
+            experienced_difficulty INTEGER CHECK (experienced_difficulty BETWEEN 1 AND 3),
+            observations TEXT
+        )""",
+        """CREATE TABLE session_edit (
+            id INTEGER PRIMARY KEY, study_session INTEGER NOT NULL REFERENCES study_session(id),
+            edited_utc INTEGER NOT NULL, reason TEXT NOT NULL,
+            before_json TEXT NOT NULL, after_json TEXT NOT NULL
+        )""",
+        "ALTER TABLE topic_event ADD COLUMN session INTEGER REFERENCES study_session(id)",
+    )),
 )
 
 

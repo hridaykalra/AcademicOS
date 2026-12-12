@@ -7,15 +7,17 @@
 
 - Syllabus units, topics and subtopics, editable text review, append-only import, leaf coverage and topic history.
 
+- FocusForge subject and leaf sessions, checkpoint recovery, optional outcomes, coverage and audited focus-time corrections.
+
 ## Verified
 
 - Wayland startup to window shown took 344 ms for the foundation and 578 ms for the workspace build, one run each on the 8 GB development host. A separate foundation sample measured 63,489 KiB PSS and zero scheduler ticks over five idle seconds.
 - A second Wayland launch exited successfully while the primary remained running. Window focus depends on compositor activation policy.
 - Local Arch package built with dependency checks skipped. Clean installation and upgrade through pacman remain release checks.
-- Twelve automated checks cover persistence, failed migration rollback, archive round trip, old-schema restore and academic setup, syllabus review and coverage through the visible Qt controls.
+- Fifteen automated checks cover persistence, failed migration rollback, archive round trip, old-schema restore and academic setup, syllabus review and coverage through the visible Qt controls.
 
 ## Pending
 
-- Implement FocusForge, revision and planning. Saved syllabus entries support rename, sibling reordering, child insertion, archive and topic notes.
+- Implement revision and planning. Saved syllabus entries support rename, sibling reordering, child insertion, archive and topic notes.
 - Backup rollback currently retains the previous database in the profile. An in-app rollback chooser and managed-file coverage remain pending.
 - Run full laptop performance and accessibility gates with populated data. License, clean Arch install, screenshots and public release metadata remain open.

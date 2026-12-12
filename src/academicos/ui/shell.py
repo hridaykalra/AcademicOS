@@ -6,15 +6,17 @@ import sqlite3
 from tempfile import TemporaryDirectory
 from zipfile import BadZipFile
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QTimer, Qt, Signal
 from PySide6.QtWidgets import (
     QFileDialog, QLabel, QMainWindow, QMessageBox, QPushButton, QTabWidget,
     QVBoxLayout, QWidget,
 )
 
+from ..application.study import read_study, recover
 from ..application.syllabus import read_note, read_syllabus, topic_history
 from ..application.workspace import Workspace
 from ..storage.backup import activate_restore, export_profile, stage_restore
+from .focus import FocusPage
 from .syllabus import SyllabusPage
 from .workspace import WorkspacePage
 
@@ -25,6 +27,7 @@ class Shell(QMainWindow):
     def __init__(self, profile, database):
         super().__init__()
         self.profile = profile
+        self.closing_session = False
         self.workspace = Workspace(database)
         self.worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="profile")
         self.operation_finished.connect(self.finish_operation, Qt.ConnectionType.QueuedConnection)
@@ -60,6 +63,10 @@ class Shell(QMainWindow):
         self.syllabus.history_requested.connect(self.load_history)
         self.syllabus.note_requested.connect(self.load_note)
         self.tabs.addTab(self.syllabus, "Subjects")
+        self.focus = FocusPage()
+        self.focus.write_requested.connect(self.write)
+        self.focus.checkpoint_requested.connect(self.focus_checkpoint)
+        self.tabs.addTab(self.focus, "FocusForge")
         self.tabs.currentChanged.connect(self.page_changed)
 
         settings = QWidget()
@@ -75,9 +82,29 @@ class Shell(QMainWindow):
         self.tabs.addTab(settings, "Data")
         self.read_workspace()
 
+    def load_focus(self):
+        self.submit(lambda: read_study(self.workspace.database), self.show_focus)
+
+    def show_focus(self, data, error):
+        if error:
+            self.statusBar().showMessage(error)
+        else:
+            self.focus.refresh(data)
+
+    def focus_checkpoint(self, command, args, callback):
+        def done(paused, error):
+            callback(paused, error)
+            if error:
+                self.statusBar().showMessage(error)
+            elif paused:
+                self.load_focus()
+        self.submit(lambda: self.workspace.write(command, *args), done)
+
     def page_changed(self, index):
         if self.tabs.widget(index) is self.syllabus:
             self.load_syllabus(self.syllabus.subject.currentData())
+        elif self.tabs.widget(index) is self.focus:
+            self.load_focus()
 
     def load_syllabus(self, subject):
         def loaded(data, error):
@@ -154,11 +181,16 @@ class Shell(QMainWindow):
             if callback:
                 callback(result, error)
             if error:
+                self.closing_session = False
                 self.statusBar().showMessage(error)
+            elif self.closing_session:
+                QTimer.singleShot(0, self.close)
             else:
                 self.statusBar().showMessage("Saved", 2000)
                 if self.tabs.currentWidget() is self.syllabus:
                     self.load_syllabus(self.syllabus.subject.currentData())
+                elif self.tabs.currentWidget() is self.focus:
+                    self.load_focus()
                 else:
                     self.read_workspace()
         self.submit(lambda: self.workspace.write(command, *args), done)
@@ -172,6 +204,9 @@ class Shell(QMainWindow):
                         lambda _, error: self.statusBar().showMessage(error or "Backup saved."))
 
     def restore(self):
+        if self.focus.active:
+            self.statusBar().showMessage("Finish the active study session before restoring.")
+            return
         filename, _ = QFileDialog.getOpenFileName(
             self, "Restore AcademicOS backup", "", "ZIP backups (*.zip)"
         )
@@ -204,8 +239,11 @@ class Shell(QMainWindow):
                 self.statusBar().showMessage(error)
                 return
             self.workspace = Workspace(path)
-            self.statusBar().showMessage("Backup restored.")
-            self.read_workspace()
+            self.focus.anchor = None
+            def recovered(_, error):
+                self.statusBar().showMessage(error or "Backup restored.")
+                self.read_workspace()
+            self.submit(lambda: self.workspace.write(recover), recovered)
 
         self.submit(lambda: stage_restore(Path(filename), staged), preview)
 
@@ -213,6 +251,11 @@ class Shell(QMainWindow):
         if not self.tabs.isEnabled():
             self.statusBar().showMessage("Wait for the current profile operation to finish.")
             event.ignore()
+            return
+        if self.focus.active and self.focus.active["state"] == "running":
+            event.ignore()
+            self.closing_session = True
+            self.focus.pause()
             return
         self.worker.shutdown()
         super().closeEvent(event)

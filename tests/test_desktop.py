@@ -11,6 +11,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialogButtonBox
 
 from academicos.storage.database import initialize
+from academicos.ui.focus import OutcomeDialog
 from academicos.ui.shell import Shell
 from academicos.ui.syllabus import OutlineDialog
 from academicos.ui.workspace import RecordDialog
@@ -74,6 +75,21 @@ class DesktopTests(unittest.TestCase):
                 shell.syllabus.coverage.setCurrentIndex(2)
                 shell.syllabus.change.click()
                 self.wait_for(lambda: shell.syllabus.progress.text() == "1 of 2 topics covered")
+                shell.tabs.setCurrentWidget(shell.focus)
+                self.wait_for(shell.tabs.isEnabled)
+                shell.focus.topic.setCurrentIndex(shell.focus.topic.findText("Refraction"))
+                shell.focus.primary.click()
+                self.wait_for(lambda: shell.focus.primary.text() == "&Pause")
+                shell.focus.finish_button.click()
+                self.wait_for(lambda: shell.focus.findChild(OutcomeDialog) is not None
+                              and shell.tabs.isEnabled())
+                outcome = shell.focus.findChild(OutcomeDialog)
+                outcome.recall.setCurrentIndex(2)
+                outcome.findChild(QDialogButtonBox).button(
+                    QDialogButtonBox.StandardButton.Save
+                ).click()
+                self.wait_for(lambda: shell.focus.history.topLevelItemCount() == 1)
+
             finally:
                 self.wait_for(shell.tabs.isEnabled)
                 shell.close()
