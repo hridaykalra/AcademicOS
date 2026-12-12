@@ -4,7 +4,7 @@ from uuid import uuid4
 
 from PySide6.QtCore import QTimer, Qt, Signal
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout,
+    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QFrame, QHBoxLayout,
     QInputDialog, QLabel, QLineEdit, QPushButton, QTreeWidget, QTreeWidgetItem,
     QVBoxLayout, QWidget,
 )
@@ -72,11 +72,25 @@ class FocusPage(QWidget):
             fields.addRow(title, field)
         self.subject.currentIndexChanged.connect(self.choose_subject)
         layout.addLayout(fields)
-        self.clock = QLabel()
+        timer_panel=QFrame()
+        timer_panel.setObjectName("StudyHero")
+        timer_layout=QVBoxLayout(timer_panel)
+        timer_layout.setContentsMargins(18,12,18,14)
+        timer_layout.setSpacing(6)
+        state=QLabel("FOCUSED TIME")
+        state.setObjectName("HeroLabel")
+        timer_layout.addWidget(state)
+        self.clock=QLabel()
+        self.clock.setObjectName("FocusClock")
+        self.clock.setAccessibleName("Focused time")
         self.clock.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        layout.addWidget(self.clock)
-        actions = QHBoxLayout()
+        timer_layout.addWidget(self.clock)
+        self.elapsed=QLabel()
+        self.elapsed.setObjectName("HeroDetail")
+        timer_layout.addWidget(self.elapsed)
+        actions=QHBoxLayout()
         self.primary = QPushButton()
+        self.primary.setObjectName("Primary")
         self.primary.clicked.connect(self.toggle)
         self.interrupt = QPushButton("&Interrupt")
         self.interrupt.clicked.connect(lambda: self.pause("Interruption"))
@@ -86,17 +100,28 @@ class FocusPage(QWidget):
         self.discard.clicked.connect(self.discard_session)
         for button in (self.primary, self.interrupt, self.finish_button, self.discard):
             actions.addWidget(button)
-        layout.addLayout(actions)
+        actions.addStretch()
+        timer_layout.addLayout(actions)
+        layout.addWidget(timer_panel)
+        recent=QLabel("Recent sessions")
+        recent.setObjectName("SectionTitle")
+        layout.addWidget(recent)
         self.history = QTreeWidget()
         self.history.setAccessibleName("Recent FocusForge sessions")
         self.history.setHeaderLabels(["Recent study", "Focused", "Elapsed"])
+        self.history.setRootIsDecorated(False)
+        self.history.setColumnWidth(0,270)
+        self.history.setColumnWidth(1,130)
         layout.addWidget(self.history)
         correction = QPushButton("Correct focused time")
         correction.clicked.connect(self.correct)
-        layout.addWidget(correction)
+        history_actions=QHBoxLayout()
+        history_actions.addWidget(correction)
         outcome = QPushButton("Correct learning outcome")
         outcome.clicked.connect(self.correct_learning)
-        layout.addWidget(outcome)
+        history_actions.addWidget(outcome)
+        history_actions.addStretch()
+        layout.addLayout(history_actions)
         self.timer = QTimer(self)
         self.timer.setInterval(1000)
         self.timer.timeout.connect(self.tick)
@@ -142,6 +167,8 @@ class FocusPage(QWidget):
         running = self.active is not None and self.active["state"] == "running"
         self.primary.setText("&Pause" if running else "&Resume" if self.active else "&Start")
         self.primary.setEnabled(bool(self.active) or self.subject.count() > 0)
+        for button in (self.interrupt,self.finish_button,self.discard):
+            button.setVisible(self.active is not None)
         self.interrupt.setEnabled(running)
         self.finish_button.setEnabled(self.active is not None)
         self.discard.setEnabled(self.active is not None)
@@ -155,7 +182,9 @@ class FocusPage(QWidget):
 
     def render_clock(self):
         if not self.active:
-            self.clock.setText("No active study session.")
+            self.clock.setText("00:00:00")
+            self.elapsed.setText("Ready to start" if self.subject.count()
+                                 else "Add a subject in Workspace to start studying.")
             return
         now = Sample.now()
         extra = 0
@@ -163,7 +192,9 @@ class FocusPage(QWidget):
             extra = min(15, max(0, int(now.monotonic - self.anchor.monotonic)))
         focused = self.active["focused"] + extra
         elapsed = max(focused, now.wall - self.active["start_utc"])
-        self.clock.setText(f"Focused {duration(focused)}   ·   Elapsed {duration(elapsed)}")
+        self.clock.setText(duration(focused))
+        state="In progress" if self.active["state"]=="running" else "Paused"
+        self.elapsed.setText(f"{state}  ·  Elapsed {duration(elapsed)}")
 
     def tick(self):
         self.render_clock()

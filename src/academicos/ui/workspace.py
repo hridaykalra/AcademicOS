@@ -74,6 +74,10 @@ class WorkspacePage(QWidget):
     def __init__(self):
         super().__init__()
         layout = QVBoxLayout(self)
+        self.hint = QLabel()
+        self.hint.setObjectName("Muted")
+        self.hint.setWordWrap(True)
+        layout.addWidget(self.hint)
         self.tree = QTreeWidget()
         self.tree.setAccessibleName("Academic workspace hierarchy")
         self.tree.setHeaderLabels(["Academic structure", "Dates / status"])
@@ -99,6 +103,7 @@ class WorkspacePage(QWidget):
             actions.addWidget(button)
         actions.addStretch()
         layout.addLayout(actions)
+        self.add_buttons["course"].setObjectName("Primary")
         self.update_actions()
 
     def current(self):
@@ -107,6 +112,13 @@ class WorkspacePage(QWidget):
 
     def update_actions(self, *_):
         kind, record = self.current()
+        self.hint.setText({
+            None:"Add a programme to begin, or select an entry to continue setting it up.",
+            "course":"Add an academic year under this programme.",
+            "academic_year":"Add a teaching period such as a semester or quarter.",
+            "semester":"Add subjects to this period or make it active.",
+            "subject":"Open Subjects to add a syllabus and track coverage.",
+        }[kind])
         for target, button in self.add_buttons.items():
             button.setEnabled(target == "course" or kind == PARENTS[target])
         self.edit_button.setEnabled(record is not None)

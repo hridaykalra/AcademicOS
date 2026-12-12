@@ -165,6 +165,13 @@ class PlanPage(QWidget):
             ("Edit exam", lambda: self.edit_selected(self.exams, self.exam_editor)),
             ("Archive exam", self.delete_exam),
         ))
+        self.agenda.setRootIsDecorated(False)
+        self.agenda.setColumnWidth(1,155)
+        self.agenda.setColumnWidth(2,76)
+        self.agenda.currentItemChanged.connect(self.update_agenda_actions)
+        self.agenda.itemActivated.connect(lambda *_:self.start_block())
+        self.agenda_buttons[0].setObjectName("Primary")
+        self.agenda_buttons[1].setObjectName("Primary")
         self.hours, self.hour_buttons = self.make_tab("Study hours", ("Rule", "When", "Start", "End"), (
             ("Add hours", lambda: self.hours_editor(None)),
             ("Edit hours", lambda: self.edit_selected(self.hours, self.hours_editor)),
@@ -253,8 +260,18 @@ class PlanPage(QWidget):
                 f"· {json.loads(row['reason_json'])}"),row)
             for row in visible
         ])
+        self.agenda_buttons[0].show()
+        self.agenda_buttons[1].hide()
+        self.agenda_buttons[6].setVisible(len(historical)>self.history_limit)
         self.agenda_buttons[6].setEnabled(len(historical)>self.history_limit)
-        self.agenda_buttons[7].setEnabled(False)
+        self.agenda_buttons[7].hide()
+        self.update_agenda_actions()
+
+    def update_agenda_actions(self,*_):
+        row=self.selected(self.agenda)
+        editable=bool(row and row["status"]=="scheduled" and self.preview is None)
+        for button in self.agenda_buttons[2:6]:
+            button.setEnabled(editable)
 
     def more_history(self):
         self.history_limit += 100
@@ -320,9 +337,13 @@ class PlanPage(QWidget):
         self.message.setText(" · ".join(result.conflicts) if result.conflicts else
             f"{len(result.allocations)} proposed blocks. "
             f"{sum(work.demand for work in result.remaining)} minutes unscheduled.")
+        self.agenda_buttons[0].hide()
+        self.agenda_buttons[1].show()
         self.agenda_buttons[1].setEnabled(not result.conflicts)
-        self.agenda_buttons[6].setEnabled(False)
+        self.agenda_buttons[6].hide()
+        self.agenda_buttons[7].show()
         self.agenda_buttons[7].setEnabled(True)
+        self.update_agenda_actions()
 
     def apply(self):
         if self.preview is None:
@@ -356,5 +377,5 @@ class PlanPage(QWidget):
 
     def start_block(self):
         row = self.selected(self.agenda)
-        if row is not None:
+        if row is not None and row["status"]=="scheduled" and self.preview is None:
             self.start_requested.emit(row)

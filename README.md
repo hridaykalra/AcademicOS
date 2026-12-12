@@ -6,6 +6,8 @@ AcademicOS is an offline academic workspace for university students. Organize su
 
 On Omarchy, open Apps with **Super + Alt + Space** and search for **AcademicOS** after installation.
 
+Use the left sidebar to move between study, academic work and workspace tools. Press **Ctrl+K** to find a page by name or by a task such as “attendance” or “backup”. Today shows your next study block, due revisions and coursework.
+
 ## Install on Omarchy without root
 
 With system PySide6 installed, run this from the checkout:

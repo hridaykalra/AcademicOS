@@ -10,10 +10,10 @@ from test_documents import write_docx
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 os.environ.pop("QT_QPA_PLATFORMTHEME", None)
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QTimer, Qt
 from PySide6.QtGui import QAccessible
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QDialogButtonBox
+from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QLineEdit
 
 from academicos.storage.database import initialize
 from academicos.ui.coursework import CourseworkDialog
@@ -46,8 +46,9 @@ class DesktopTests(unittest.TestCase):
             shell = Shell(profile, database)
             shell.show()
             try:
-                self.wait_for(shell.tabs.isEnabled)
-                shell.tabs.setCurrentWidget(shell.editor)
+                self.wait_for(shell.navigation.isEnabled)
+                shell.today.primary.click()
+                self.assertIs(shell.navigation.currentWidget(),shell.editor)
                 page = shell.editor
                 for kind, title in (
                     ("course", "Science"), ("academic_year", "2026"),
@@ -61,7 +62,7 @@ class DesktopTests(unittest.TestCase):
                     dialog.findChild(QDialogButtonBox).button(
                         QDialogButtonBox.StandardButton.Save
                     ).click()
-                    self.wait_for(lambda: shell.tabs.isEnabled() and
+                    self.wait_for(lambda: shell.navigation.isEnabled() and
                                   any(record.name == title for record in
                                       shell.workspace.snapshot()[0][kind]))
                     roots = page.tree
@@ -69,10 +70,10 @@ class DesktopTests(unittest.TestCase):
                     roots.setCurrentItem(item)
                 page.tree.setCurrentItem(page.tree.currentItem().parent())
                 page.select_button.click()
-                self.wait_for(lambda: "1 active subjects" in shell.summary.text())
-                self.assertIn("Autumn", shell.summary.text())
-                shell.tabs.setCurrentWidget(shell.syllabus)
-                self.wait_for(shell.tabs.isEnabled)
+                self.wait_for(lambda: "1 active subject" in shell.today.summary.text())
+                self.assertIn("Autumn", shell.today.summary.text())
+                shell.navigation.setCurrentWidget(shell.syllabus)
+                self.wait_for(shell.navigation.isEnabled)
                 shell.syllabus.import_button.click()
                 draft = shell.syllabus.findChild(OutlineDialog)
                 draft.draft.setPlainText("Waves\n  Light\n    Refraction\n  Polarisation")
@@ -84,8 +85,8 @@ class DesktopTests(unittest.TestCase):
                 shell.syllabus.coverage.setCurrentIndex(2)
                 shell.syllabus.change.click()
                 self.wait_for(lambda: shell.syllabus.progress.text() == "1 of 2 topics covered")
-                shell.tabs.setCurrentWidget(shell.focus)
-                self.wait_for(shell.tabs.isEnabled)
+                shell.navigation.setCurrentWidget(shell.focus)
+                self.wait_for(shell.navigation.isEnabled)
                 shell.focus.topic.setCurrentIndex(shell.focus.topic.findText("Refraction"))
                 shell.focus.primary.setFocus()
                 QTest.keyClick(shell.focus.primary, Qt.Key.Key_Space)
@@ -93,15 +94,15 @@ class DesktopTests(unittest.TestCase):
                 shell.focus.finish_button.setFocus()
                 QTest.keyClick(shell.focus.finish_button, Qt.Key.Key_Space)
                 self.wait_for(lambda: shell.focus.findChild(OutcomeDialog) is not None
-                              and shell.tabs.isEnabled())
+                              and shell.navigation.isEnabled())
                 outcome = shell.focus.findChild(OutcomeDialog)
                 outcome.recall.setCurrentIndex(2)
                 outcome.findChild(QDialogButtonBox).button(
                     QDialogButtonBox.StandardButton.Save
                 ).click()
                 self.wait_for(lambda: shell.focus.history.topLevelItemCount() == 1)
-                shell.tabs.setCurrentWidget(shell.plan)
-                self.wait_for(lambda: shell.plan.semester is not None and shell.tabs.isEnabled())
+                shell.navigation.setCurrentWidget(shell.plan)
+                self.wait_for(lambda: shell.plan.semester is not None and shell.navigation.isEnabled())
                 shell.plan.exam_buttons[0].click()
                 exam = shell.plan.findChild(ExamDialog)
                 exam.title.setText("Physics final")
@@ -112,7 +113,7 @@ class DesktopTests(unittest.TestCase):
                 shell.plan.preview_requested.emit(shell.plan.semester, 25)
                 self.wait_for(lambda: shell.plan.preview is not None)
                 self.assertIn("minutes unscheduled", shell.plan.message.text())
-                shell.tabs.setCurrentWidget(shell.materials)
+                shell.navigation.setCurrentWidget(shell.materials)
                 self.wait_for(shell.materials.buttons[0].isEnabled)
                 shell.materials.buttons[0].click()
                 material = shell.materials.findChild(MaterialDialog)
@@ -123,7 +124,7 @@ class DesktopTests(unittest.TestCase):
                     QDialogButtonBox.StandardButton.Save
                 ).click()
                 self.wait_for(lambda: shell.materials.tree.topLevelItemCount() == 1)
-                shell.tabs.setCurrentWidget(shell.coursework)
+                shell.navigation.setCurrentWidget(shell.coursework)
                 self.wait_for(shell.coursework.buttons[0].isEnabled)
                 shell.coursework.buttons[0].click()
                 task = shell.coursework.findChild(CourseworkDialog)
@@ -133,9 +134,9 @@ class DesktopTests(unittest.TestCase):
                 task.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Save).click()
                 self.wait_for(lambda:shell.coursework.tree.topLevelItemCount()==1)
                 self.assertEqual(shell.coursework.tree.topLevelItem(0).text(2),"Practical")
-                shell.tabs.setCurrentIndex(0)
-                self.wait_for(lambda:"Measure focal length" in shell.due_coursework.topLevelItem(0).text(0))
-                shell.tabs.setCurrentWidget(shell.timetable)
+                shell.navigation.setCurrentIndex(0)
+                self.wait_for(lambda:"Measure focal length" in shell.today.due_coursework.topLevelItem(0).text(0))
+                shell.navigation.setCurrentWidget(shell.timetable)
                 self.wait_for(shell.timetable.buttons[0].isEnabled)
                 shell.timetable.buttons[0].click()
                 class_form=shell.timetable.findChild(ClassDialog)
@@ -145,8 +146,8 @@ class DesktopTests(unittest.TestCase):
                 ).click()
                 self.wait_for(lambda:bool(shell.timetable.rules))
                 self.assertEqual(next(iter(shell.timetable.rules.values()))["title"],"Optics tutorial")
-                shell.tabs.setCurrentWidget(shell.reports)
-                self.wait_for(lambda:shell.reports.data is not None and shell.tabs.isEnabled())
+                shell.navigation.setCurrentWidget(shell.reports)
+                self.wait_for(lambda:shell.reports.data is not None and shell.navigation.isEnabled())
                 self.assertIn("1 sessions finished",shell.reports.summary.text())
                 self.assertEqual(shell.reports.sessions.topLevelItemCount(),1)
 
@@ -156,7 +157,7 @@ class DesktopTests(unittest.TestCase):
 
 
             finally:
-                self.wait_for(shell.tabs.isEnabled)
+                self.wait_for(shell.navigation.isEnabled)
                 shell.close()
 
     def test_document_draft_is_reviewable_and_cancel_has_no_writes(self):
@@ -190,17 +191,17 @@ class DesktopTests(unittest.TestCase):
             shell=Shell(profile,database)
             shell.show()
             try:
-                self.wait_for(shell.tabs.isEnabled)
+                self.wait_for(shell.navigation.isEnabled)
                 with patch("academicos.ui.shell.make_preview",side_effect=pending):
                     shell.preview_plan(1,25)
                     self.assertTrue(shell.cancel_generation.isVisible())
                     self.assertTrue(shell.cancel_generation.isEnabled())
                     QTest.mouseClick(shell.cancel_generation,Qt.MouseButton.LeftButton)
-                    self.wait_for(shell.tabs.isEnabled)
+                    self.wait_for(shell.navigation.isEnabled)
                     self.assertIsNone(shell.plan.preview)
                     self.assertIn("cancelled",shell.statusBar().currentMessage())
             finally:
-                self.wait_for(shell.tabs.isEnabled)
+                self.wait_for(shell.navigation.isEnabled)
                 shell.close()
 
     def test_key_controls_and_report_alternative_expose_accessible_names(self):
@@ -211,9 +212,9 @@ class DesktopTests(unittest.TestCase):
             shell=Shell(profile,database)
             shell.show()
             try:
-                self.wait_for(shell.tabs.isEnabled)
+                self.wait_for(shell.navigation.isEnabled)
                 for widget,expected in (
-                    (shell.tabs,"AcademicOS navigation"),
+                    (shell.navigation,"AcademicOS navigation"),
                     (shell.editor.tree,"Academic workspace hierarchy"),
                     (shell.focus.history,"Recent FocusForge sessions"),
                     (shell.materials.search,"Search materials"),
@@ -226,6 +227,67 @@ class DesktopTests(unittest.TestCase):
                 self.assertIn("same values",QAccessible.queryAccessibleInterface(
                     shell.reports.chart).text(QAccessible.Text.Name))
             finally:
+                shell.close()
+
+    def test_today_can_start_a_due_review(self):
+        from datetime import date,timedelta
+        from academicos.application.revisions import request_review
+        from academicos.application.syllabus import accept_outline,read_syllabus
+        from academicos.application.workspace import Record,Workspace,save_record,select_semester
+
+        with TemporaryDirectory() as directory:
+            profile=Path(directory)
+            database=profile/"academic.sqlite3"
+            initialize(database)
+            write=Workspace(database).write
+            today=date.today()
+            course=write(save_record,"course",Record(0,"Science",None,False))
+            first,last=str(today-timedelta(days=10)),str(today+timedelta(days=30))
+            year=write(save_record,"academic_year",Record(0,"Year",course,False,first,last))
+            period=write(save_record,"semester",Record(0,"Term",year,False,first,last))
+            subject=write(save_record,"subject",Record(0,"Optics",period,False))
+            write(select_semester,period)
+            write(accept_outline,subject,"Waves\n  Interference","review-setup")
+            topic=read_syllabus(database,subject)[3][0][0]
+            write(request_review,topic,"review-request")
+            shell=Shell(profile,database)
+            shell.show()
+            try:
+                self.wait_for(shell.navigation.isEnabled)
+                self.assertEqual(shell.navigation.period.currentText(),"Term")
+                self.assertTrue(shell.today.review_button.isEnabled())
+                shell.today.review_button.click()
+                self.wait_for(lambda:shell.focus.active is not None and shell.navigation.isEnabled())
+                self.assertEqual(shell.focus.active["topic"],topic)
+                self.assertEqual(shell.focus.active["purpose"],"review")
+                shell.focus.primary.click()
+                self.wait_for(lambda:shell.focus.active["state"]=="paused" and shell.navigation.isEnabled())
+            finally:
+                self.wait_for(shell.navigation.isEnabled)
+                shell.close()
+
+    def test_quick_open_matches_destination_by_synonym(self):
+        with TemporaryDirectory() as directory:
+            profile=Path(directory)
+            database=profile/"academic.sqlite3"
+            initialize(database)
+            shell=Shell(profile,database)
+            shell.show()
+            try:
+                self.wait_for(shell.navigation.isEnabled)
+
+                def choose():
+                    dialog=next(child for child in shell.findChildren(QDialog) if child.isVisible())
+                    search=dialog.findChild(QLineEdit)
+                    QTest.keyClicks(search,"attendance")
+                    QTest.keyClick(search,Qt.Key.Key_Return)
+
+                QTimer.singleShot(30,choose)
+                shell.navigation.find_page()
+                self.wait_for(shell.navigation.isEnabled)
+                self.assertIs(shell.navigation.currentWidget(),shell.timetable)
+            finally:
+                self.wait_for(shell.navigation.isEnabled)
                 shell.close()
 
     def test_compact_window_at_double_text_size(self):
@@ -242,11 +304,11 @@ class DesktopTests(unittest.TestCase):
                 shell.resize(800,600)
                 shell.show()
                 try:
-                    self.wait_for(shell.tabs.isEnabled)
+                    self.wait_for(shell.navigation.isEnabled)
                     self.assertEqual(shell.size().toTuple(), (800,600))
-                    shell.tabs.tabBar().setFocus()
-                    QTest.keyClick(shell.tabs.tabBar(), Qt.Key.Key_Right)
-                    self.assertIs(shell.tabs.currentWidget(), shell.editor)
+                    shell.navigation.list.setFocus()
+                    QTest.keyClick(shell.navigation.list, Qt.Key.Key_Down)
+                    self.assertIs(shell.navigation.currentWidget(), shell.plan)
                     self.assertTrue(shell.editor.tree.accessibleName())
                 finally:
                     shell.close()

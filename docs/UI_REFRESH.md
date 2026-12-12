@@ -1,0 +1,11 @@
+# AcademicOS 0.3.0 interface refresh
+
+The sidebar groups study, academic work and workspace tools. The new layout takes cues from Todoist's Today view, Things' day-based organization and Linear's grouped sidebar. [Todoist Today](https://www.todoist.com/help/todoist/get-started/plan-your-day-with-the-today-view-UVUXaiSs) · [Things](https://culturedcode.com/things/) · [Linear sidebar](https://linear.app/changelog/2024-12-18-personalized-sidebar)
+
+- Today guides new users to workspace setup, opens planning when there is no saved study block, and starts the next saved session when there is one.
+- Start a due review from Today, or open coursework to act on approaching deadlines.
+- Switch teaching periods from the sidebar. Press Ctrl+K to search for pages by name or common terms such as attendance, exams, and backup.
+- At smaller window widths the sidebar collapses to an icon rail. Page labels remain available to assistive technology and as tooltips. Content can scroll when a form needs more room.
+- FocusForge gives the timer and session controls a dedicated panel. The plan agenda exposes editing actions when a scheduled block is selected.
+
+The data schema is unchanged. The screen captures use synthetic academic data. Automated checks cover compact navigation, keyboard page search, and launching a review directly from Today. Wayland verification uses disposable profiles.

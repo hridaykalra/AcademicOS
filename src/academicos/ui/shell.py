@@ -13,8 +13,7 @@ from zipfile import BadZipFile
 
 from PySide6.QtCore import QProcess, QTimer, Qt, Signal
 from PySide6.QtWidgets import (
-    QFileDialog, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QPushButton, QTabWidget,
-    QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
+    QFileDialog, QLabel, QMainWindow, QMessageBox, QPushButton, QVBoxLayout, QWidget,
 )
 
 from ..adapters.ical import render_calendar, write_calendar
@@ -27,15 +26,17 @@ from ..application.plans import expire_blocks, make_preview, next_block_expiry, 
 from ..application.study import Sample, read_study, recover, start
 from ..application.syllabus import read_note, read_syllabus, topic_history
 from ..application.timetable import read_timetable
-from ..application.workspace import Workspace
+from ..application.workspace import Workspace, select_semester
 from ..storage.backup import activate_restore, export_profile, stage_restore
-from .coursework import CourseworkPage, deadline_label
+from .coursework import CourseworkPage
 from .focus import FocusPage
 from .materials import MaterialsPage
-from .plans import PlanPage, stamp
+from .navigation import Navigation
+from .plans import PlanPage
 from .reports import ReportsPage
 from .syllabus import SyllabusPage
 from .timetable import TimetablePage
+from .today import TodayPage
 from .workspace import WorkspacePage
 
 
@@ -50,110 +51,88 @@ class Shell(QMainWindow):
         self.worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="profile")
         self.operation_finished.connect(self.finish_operation, Qt.ConnectionType.QueuedConnection)
         self.setWindowTitle("AcademicOS")
-        self.resize(980, 640)
+        self.resize(1160, 740)
 
-        self.tabs = QTabWidget()
-        self.tabs.setAccessibleName("AcademicOS navigation")
-        self.setCentralWidget(self.tabs)
-        today = QWidget()
-        layout = QVBoxLayout(today)
-        layout.setContentsMargins(32, 28, 32, 28)
-        title = QLabel("Today")
-        heading = title.font()
-        heading.setPointSize(heading.pointSize() + 8)
-        heading.setBold(True)
-        title.setFont(heading)
-        layout.addWidget(title)
-        self.summary = QLabel()
-        self.summary.setWordWrap(True)
-        layout.addWidget(self.summary)
-        open_workspace = QPushButton("Open &workspace")
-        actions = QHBoxLayout()
-        layout.addLayout(actions)
-        self.next_block = QPushButton()
-        self.next_block.hide()
-        self.next_block.clicked.connect(lambda: self.start_plan_block(self.today_block))
-        actions.addWidget(self.next_block)
-        actions.addWidget(open_workspace)
-        actions.addStretch()
-        self.today_block = None
-        layout.addWidget(QLabel("Revision queue"))
-        self.revision_list = QTreeWidget()
-        self.revision_list.setAccessibleName("Revision queue")
-        self.revision_list.setHeaderLabels(["Topic", "Due", "Evidence"])
-        self.revision_list.setColumnWidth(0, 360)
-        self.revision_list.setRootIsDecorated(False)
-        self.revision_list.setAlternatingRowColors(True)
-        layout.addWidget(self.revision_list, 1)
-        layout.addWidget(QLabel("Upcoming coursework"))
-        self.due_coursework = QTreeWidget()
-        self.due_coursework.setAccessibleName("Upcoming coursework")
-        self.due_coursework.setHeaderLabels(["Coursework","Deadline"])
-        self.due_coursework.setColumnWidth(0,360)
-        self.due_coursework.setMaximumHeight(145)
-        self.due_coursework.setRootIsDecorated(False)
-        layout.addWidget(self.due_coursework)
-        self.tabs.addTab(today, "Today")
+        self.navigation = Navigation()
+        self.setCentralWidget(self.navigation)
+        self.today = TodayPage()
         self.editor = WorkspacePage()
         self.editor.write_requested.connect(self.write)
-        self.tabs.addTab(self.editor, "Workspace")
-        open_workspace.clicked.connect(lambda: self.tabs.setCurrentWidget(self.editor))
-
         self.syllabus = SyllabusPage()
         self.syllabus.subject_changed.connect(self.load_syllabus)
         self.syllabus.write_requested.connect(self.write)
         self.syllabus.history_requested.connect(self.load_history)
         self.syllabus.note_requested.connect(self.load_note)
-        self.tabs.addTab(self.syllabus, "Subjects")
         self.focus = FocusPage()
         self.focus.write_requested.connect(self.write)
         self.focus.checkpoint_requested.connect(self.focus_checkpoint)
-        self.tabs.addTab(self.focus, "FocusForge")
         self.plan = PlanPage()
         self.plan.write_requested.connect(self.write)
         self.plan.preview_requested.connect(self.preview_plan)
+        self.plan.start_requested.connect(self.start_plan_block)
         self.preview_stop = None
         self.cancel_generation = QPushButton("&Cancel generation")
         self.cancel_generation.hide()
         self.cancel_generation.clicked.connect(self.cancel_plan_generation)
         self.statusBar().addPermanentWidget(self.cancel_generation)
-        self.plan.start_requested.connect(self.start_plan_block)
-        self.tabs.addTab(self.plan, "Plan")
         self.materials = MaterialsPage(profile)
         self.materials.load_requested.connect(self.load_materials)
         self.materials.write_requested.connect(self.write)
-        self.tabs.addTab(self.materials,"Materials")
         self.coursework = CourseworkPage()
         self.coursework.write_requested.connect(self.write)
         self.coursework.material_requested.connect(self.open_coursework_materials)
-        self.tabs.addTab(self.coursework,"Coursework")
-        self.timetable=TimetablePage()
+        self.timetable = TimetablePage()
         self.timetable.load_requested.connect(self.load_timetable)
         self.timetable.write_requested.connect(self.write)
         self.timetable.export_requested.connect(self.export_calendar)
-        self.tabs.addTab(self.timetable,"Timetable")
-        self.reports=ReportsPage()
+        self.reports = ReportsPage()
         self.reports.requested.connect(self.load_report)
-        self.tabs.addTab(self.reports,"Reports")
+
+        data = QWidget()
+        tools = QVBoxLayout(data)
+        tools.addWidget(QLabel("Back up your workspace or move it to another computer."))
+        for title, action in (("Export backup",self.export),("Restore backup",self.restore)):
+            button = QPushButton(title)
+            button.clicked.connect(action)
+            tools.addWidget(button,0,Qt.AlignmentFlag.AlignLeft)
+        tools.addStretch()
+
+        for page,title,key,group,description,keywords in (
+            (self.today,"Today","today","Study","","overview daily review next"),
+            (self.plan,"Study plan","plan","Study","Plan sessions around your exams and availability.",
+             "exam agenda hours upcoming schedule"),
+            (self.focus,"FocusForge","focus","Study","Track focused study sessions and record what you learned.",
+             "timer session focus study"),
+            (self.syllabus,"Subjects","subjects","Academics","Review syllabi and track topic coverage.",
+             "syllabus topics outline revision"),
+            (self.coursework,"Coursework","coursework","Academics","Manage assignments, practicals and due dates.",
+             "assignment lab practical deadline"),
+            (self.timetable,"Timetable","timetable","Academics","Manage weekly classes and mark attendance.",
+             "calendar attendance class export"),
+            (self.materials,"Materials","materials","Academics","Find your subject resources, files and links.",
+             "files attachments web links tags"),
+            (self.editor,"Workspace","workspace","Tools","Manage programmes, academic years and teaching periods.",
+             "setup semester course term"),
+            (self.reports,"Reports","reports","Tools","Explore your focus, progress and attendance over time.",
+             "analytics statistics progress"),
+            (data,"Backup & data","data","Tools","Export and restore your AcademicOS profile.",
+             "backup restore settings privacy"),
+        ):
+            self.navigation.add_page(page,title,key,group,description,keywords)
+
+        self.today.open_workspace.connect(lambda:self.navigation.setCurrentWidget(self.editor))
+        self.today.open_plan.connect(lambda:self.navigation.setCurrentWidget(self.plan))
+        self.today.open_coursework.connect(lambda:self.navigation.setCurrentWidget(self.coursework))
+        self.today.start_block.connect(self.start_plan_block)
+        self.today.start_review.connect(self.start_review)
+        self.navigation.currentChanged.connect(self.page_changed)
+        self.navigation.period_changed.connect(lambda key:self.write(select_semester,(key,),None))
         self.reminder_timer = QTimer(self)
         self.reminder_timer.setSingleShot(True)
         self.reminder_timer.timeout.connect(self.check_coursework_reminders)
-        self.tabs.currentChanged.connect(self.page_changed)
         self.plan_timer = QTimer(self)
         self.plan_timer.setSingleShot(True)
         self.plan_timer.timeout.connect(self.catch_up_plan)
-
-        settings = QWidget()
-        settings_layout = QVBoxLayout(settings)
-        details = QLabel("Move your academic workspace to another computer with a backup.")
-        details.setWordWrap(True)
-        settings_layout.addWidget(details)
-        for title, action in (("Export &backup", self.export), ("&Restore backup", self.restore)):
-            button = QPushButton(title)
-            button.clicked.connect(action)
-            settings_layout.addWidget(button)
-        settings_layout.addStretch()
-        self.tabs.addTab(settings, "Data")
         self.read_workspace()
 
     def arm_plan_timer(self, deadline):
@@ -162,12 +141,12 @@ class Shell(QMainWindow):
             self.plan_timer.start(max(1, min(2_147_000_000, int((deadline - time()) * 1000) + 1)))
 
     def catch_up_plan(self):
-        if not self.tabs.isEnabled():
+        if not self.navigation.isEnabled():
             self.plan_timer.start(250)
             return
-        if self.tabs.currentWidget() is self.plan:
+        if self.navigation.currentWidget() is self.plan:
             self.load_plan()
-        elif self.tabs.currentIndex() == 0:
+        elif self.navigation.currentIndex() == 0:
             self.read_workspace()
         else:
             def query():
@@ -216,17 +195,22 @@ class Shell(QMainWindow):
                                         cancelled=stop.is_set), loaded)
 
     def start_plan_block(self, row):
-        if not row or row["status"] != "scheduled":
-            return
-        sample = Sample.now()
-        def started(_, error):
+        if row and row["status"] == "scheduled":
+            self.start_study(row["subject"],row["topic"],row["purpose"],row["id"])
+
+    def start_review(self,row):
+        self.start_study(row["subject"],row["topic"],"review")
+
+    def start_study(self,subject,topic,purpose,block=None):
+        sample=Sample.now()
+        def started(_,error):
             if error:
                 self.statusBar().showMessage(error)
                 return
-            self.focus.anchor = sample
-            self.tabs.setCurrentWidget(self.focus)
-        self.submit(lambda: self.workspace.write(start, row["subject"], row["topic"], "",
-                    row["purpose"], sample, uuid4().hex, row["id"]), started)
+            self.focus.anchor=sample
+            self.navigation.setCurrentWidget(self.focus)
+        self.submit(lambda:self.workspace.write(start,subject,topic,"",purpose,sample,
+                                                uuid4().hex,block),started)
 
     def load_focus(self):
         self.submit(lambda: read_study(self.workspace.database), self.show_focus)
@@ -259,9 +243,9 @@ class Shell(QMainWindow):
         self.materials.subject.blockSignals(True)
         self.materials.subject.setCurrentIndex(self.materials.subject.findData(subject))
         self.materials.subject.blockSignals(False)
-        self.tabs.blockSignals(True)
-        self.tabs.setCurrentWidget(self.materials)
-        self.tabs.blockSignals(False)
+        self.navigation.blockSignals(True)
+        self.navigation.setCurrentWidget(self.materials)
+        self.navigation.blockSignals(False)
         self.load_materials(subject,"")
 
     def show_reminders(self,result):
@@ -277,7 +261,7 @@ class Shell(QMainWindow):
                 QProcess.startDetached(notifier,["--app-name=AcademicOS","AcademicOS",message])
 
     def check_coursework_reminders(self):
-        if not self.tabs.isEnabled():
+        if not self.navigation.isEnabled():
             self.reminder_timer.start(250)
             return
         def loaded(result,error):
@@ -348,19 +332,19 @@ class Shell(QMainWindow):
         self.submit(lambda:report_options(self.workspace.database),loaded)
 
     def page_changed(self, index):
-        if self.tabs.widget(index) is self.syllabus:
+        if self.navigation.widget(index) is self.syllabus:
             self.load_syllabus(self.syllabus.subject.currentData())
-        elif self.tabs.widget(index) is self.focus:
+        elif self.navigation.widget(index) is self.focus:
             self.load_focus()
-        elif self.tabs.widget(index) is self.plan:
+        elif self.navigation.widget(index) is self.plan:
             self.load_plan()
-        elif self.tabs.widget(index) is self.materials:
+        elif self.navigation.widget(index) is self.materials:
             self.materials.load()
-        elif self.tabs.widget(index) is self.coursework:
+        elif self.navigation.widget(index) is self.coursework:
             self.load_coursework()
-        elif self.tabs.widget(index) is self.timetable:
+        elif self.navigation.widget(index) is self.timetable:
             self.timetable.load()
-        elif self.tabs.widget(index) is self.reports:
+        elif self.navigation.widget(index) is self.reports:
             self.open_reports()
         elif index == 0:
             self.read_workspace()
@@ -405,44 +389,21 @@ class Shell(QMainWindow):
         if error:
             self.statusBar().showMessage(error)
             return
-        workspace, revisions, self.today_block, deadline, coursework, reminders = snapshot
-        self.due_coursework.clear()
-        for row in coursework:
-            self.due_coursework.addTopLevelItem(QTreeWidgetItem([
-                f"{row['title']} · {row['subject_name']}",deadline_label(row),
-            ]))
-        if not coursework:
-            self.due_coursework.addTopLevelItem(QTreeWidgetItem(["No active coursework"]))
+        workspace,revisions,block,deadline,coursework,reminders=snapshot
         self.show_reminders(reminders)
         self.arm_plan_timer(deadline)
-        self.next_block.setVisible(self.today_block is not None)
-        if self.today_block:
-            row = self.today_block
-            self.next_block.setText(f"Start {row['title'] or row['subject_name']} · {stamp(row['start_utc'])}")
         self.editor.refresh(workspace)
-        records, active = workspace
-        self.revision_list.clear()
-        today = datetime.now(calendar_zone()).date().isoformat()
-        if not revisions:
-            self.revision_list.addTopLevelItem(QTreeWidgetItem(["No reviews scheduled"]))
-        for row, reasons in revisions:
-            due = row["due_date"]
-            label = "Overdue" if due < today else "Today" if due == today else due
-            self.revision_list.addTopLevelItem(QTreeWidgetItem([
-                f"{row['title']} · {row['name']}", label,
-                " · ".join([row["reason"], *reasons]),
-            ]))
-        period = next((item for item in records["semester"] if item.id == active), None)
-        if period:
-            count = sum(subject.parent == active and not subject.archived
-                        for subject in records["subject"])
-            self.summary.setText(f"{period.name}\n{count} active subjects")
-        else:
-            self.summary.setText("Add your programme, academic year and teaching period "
-                                 "in Workspace. Select a period to see it here.")
+        self.today.refresh(workspace,revisions,block,coursework)
+        records,active=workspace
+        courses={record.id for record in records["course"] if not record.archived}
+        years={record.id for record in records["academic_year"] if record.parent in courses}
+        self.navigation.set_periods([
+            (record.name,record.id) for record in records["semester"]
+            if not record.archived and record.parent in years
+        ],active)
 
     def submit(self, action, callback):
-        self.tabs.setEnabled(False)
+        self.navigation.setEnabled(False)
         future = self.worker.submit(action)
 
         def completed(result):
@@ -466,7 +427,7 @@ class Shell(QMainWindow):
         future.add_done_callback(completed)
 
     def finish_operation(self, callback, value, error):
-        self.tabs.setEnabled(True)
+        self.navigation.setEnabled(True)
         callback(value, error)
 
     def write(self, command, args, callback):
@@ -480,17 +441,17 @@ class Shell(QMainWindow):
                 QTimer.singleShot(0, self.close)
             else:
                 self.statusBar().showMessage("Saved", 2000)
-                if self.tabs.currentWidget() is self.syllabus:
+                if self.navigation.currentWidget() is self.syllabus:
                     self.load_syllabus(self.syllabus.subject.currentData())
-                elif self.tabs.currentWidget() is self.focus:
+                elif self.navigation.currentWidget() is self.focus:
                     self.load_focus()
-                elif self.tabs.currentWidget() is self.plan:
+                elif self.navigation.currentWidget() is self.plan:
                     self.load_plan()
-                elif self.tabs.currentWidget() is self.materials:
+                elif self.navigation.currentWidget() is self.materials:
                     self.materials.load()
-                elif self.tabs.currentWidget() is self.coursework:
+                elif self.navigation.currentWidget() is self.coursework:
                     self.load_coursework()
-                elif self.tabs.currentWidget() is self.timetable:
+                elif self.navigation.currentWidget() is self.timetable:
                     self.timetable.load()
                 else:
                     self.read_workspace()
@@ -557,7 +518,7 @@ class Shell(QMainWindow):
         self.submit(lambda: stage_restore(Path(filename), staged), preview)
 
     def closeEvent(self, event):
-        if not self.tabs.isEnabled():
+        if not self.navigation.isEnabled():
             self.statusBar().showMessage("Wait for the current profile operation to finish.")
             event.ignore()
             return

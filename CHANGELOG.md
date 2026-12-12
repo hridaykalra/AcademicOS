@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0 development build
+
+- Group the main pages in a left sidebar with a teaching-period switcher and keyboard page search.
+- Surface the next action, revision queue and upcoming coursework on Today, with direct study and review buttons.
+- Give FocusForge a dedicated timer and show study-plan editing actions in context.
+- Use a compact icon rail and scrollable content for smaller windows.
+
 ## 0.2.1 development candidate
 
 - Cancel a study-plan preview during generation without publishing a partial result.

@@ -1,5 +1,5 @@
 pkgname=academicos
-pkgver=0.2.1
+pkgver=0.3.0
 pkgrel=1
 pkgdesc='Local academic planning with integrated FocusForge'
 arch=('any')
