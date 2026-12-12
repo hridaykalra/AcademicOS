@@ -95,6 +95,7 @@ class Navigation(QWidget):
         self.period.setMinimumContentsLength(1)
         self.period.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.period.activated.connect(self._select_period)
+        self.rail = rail
         rail.addWidget(self.period)
         rail.addWidget(self.list,1)
         outer.addWidget(self.sidebar)
@@ -107,12 +108,7 @@ class Navigation(QWidget):
         self.page_title=QLabel()
         self.page_title.setObjectName("PageTitle")
         header.addWidget(self.page_title,1)
-        self.header_workspace = QLabel()
-        self.header_workspace.setObjectName("Muted")
-        self.header_workspace.setWordWrap(True)
-        self.header_workspace.setMaximumWidth(225)
-        self.header_workspace.hide()
-        header.addWidget(self.header_workspace)
+        self.header = header
         main.addLayout(header)
         main.addWidget(self.stack,1)
         outer.addLayout(main,1)
@@ -171,9 +167,13 @@ class Navigation(QWidget):
         index=self.period.findData(active)
         self.period.setCurrentIndex(max(0,index))
         self.period.setToolTip(self.period.currentText())
-        self.header_workspace.setText(self.period.currentText())
+        self.fit_period()
         self.period.setEnabled(bool(periods))
         self.period.blockSignals(False)
+
+    def fit_period(self):
+        text = self.period.fontMetrics().horizontalAdvance(self.period.currentText())
+        self.period.setMinimumWidth(min(235, text + 36) if self.compact else 0)
 
     def currentIndex(self):
         return self.stack.currentIndex()
@@ -205,6 +205,13 @@ class Navigation(QWidget):
         self.sidebar.setFixedWidth(72 if compact else 218)
         self.brand.setVisible(not compact)
         self.period_label.setVisible(not compact)
-        self.header_workspace.setVisible(compact)
+        if compact:
+            self.header.addWidget(self.period)
+            self.period.setMaximumWidth(235)
+        else:
+            self.rail.insertWidget(self.rail.indexOf(self.period_label) + 1, self.period)
+            self.period.setMaximumWidth(16777215)
+        self.fit_period()
+        self.period.show()
         for _,item,title in self.entries:
             item.setText("" if compact else title)

@@ -260,6 +260,9 @@ class Shell(QMainWindow):
             dialog.rejected.connect(dialog.deleteLater)
             dialog.rejected.connect(self.read_workspace)
             dialog.open()
+            dialog.title.setFocus()
+            if row:
+                dialog.title.selectAll()
 
         self.submit(lambda: task_choices(self.workspace.database, workspace), loaded)
 
@@ -288,6 +291,8 @@ class Shell(QMainWindow):
             self.materials.show_folders()
 
     def switch_workspace(self, key, *, keep_focus=False):
+        if key == self.active_workspace:
+            return
         if not keep_focus and self.navigation.currentWidget() is self.focus:
             self.navigate_without_loading(self.today)
 
@@ -797,6 +802,8 @@ class Shell(QMainWindow):
                 self.statusBar().showMessage(error)
                 return
             self.workspace = Workspace(path)
+            self.assignments.drafts.clear()
+            self.assignments.cancel_edit()
             self.focus.anchor = None
             def recovered(_, error):
                 self.statusBar().showMessage(error or "Backup restored.")

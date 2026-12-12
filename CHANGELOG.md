@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.10.0 development build
+
+- Show a readable year selector beside the page title in compact windows.
+- Filter subject libraries by name and find PDFs across folders from a subject’s PDF page.
+- Keep unsaved assignment edits with their year while the app is open, and keep existing subject links when editing tasks from archived subjects.
+
 ## 0.9.0 development build
 
 - Put creation actions beside each page’s content instead of in a shared header menu.

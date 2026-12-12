@@ -24,6 +24,8 @@
 
 ## Verified
 
+- The 0.10.0 returning-student fixture used two academic years and 21 subjects, including a subject name shared by both years. Checks covered filtering subject cards, finding a nested PDF from its subject page after the source file was removed, retaining an unsaved assignment edit across year switches while the app was open, and editing a task linked to an archived subject. The Arch build and installed Wayland smoke test passed.
+
 - The 0.9.0 first-use walkthrough covered an empty profile, a year with no subjects, and populated libraries at laptop and compact widths. Local actions replace the shared Add menu. The Arch package built, and the installed Omarchy launcher opened on Wayland with a fresh profile.
 
 - The desktop acceptance workflow covers workspace creation, syllabus paste and corrections, task completion and explicit coverage, PDF upload and reopening, and workspace switching at 1366 × 768. Compact checks run at 800 × 600. The study workflow verifies plan preview and save, starting a block from Today, workspace switching during a session, and explicit coverage on finish.

@@ -104,6 +104,7 @@ class MaterialsPage(QWidget):
         self.task = None
         self.folder_mode = True
         self.folder = None
+        self.library_workspace = None
         self.subfolders = []
         layout = QVBoxLayout(self)
         self.folders_panel, folders_layout = panel("Subject folders")
@@ -113,6 +114,15 @@ class MaterialsPage(QWidget):
         folders_layout.addWidget(self.first_subject, 0, Qt.AlignmentFlag.AlignLeft)
         self.folders = SubjectCards(self.activate_folder)
         self.folders.setAccessibleName("Subject PDF folders")
+        self.subject_search = QLineEdit()
+        self.subject_search.setPlaceholderText("Find a subject")
+        self.subject_search.setAccessibleName("Find a PDF subject")
+        self.subject_search.setMaximumWidth(350)
+        self.subject_search.setClearButtonEnabled(True)
+        self.subject_search.textChanged.connect(self.filter_subjects)
+        folders_layout.addWidget(self.subject_search)
+        self.subject_matches = label("No subjects match your search.")
+        folders_layout.addWidget(self.subject_matches)
         folders_layout.addWidget(self.folders)
         layout.addWidget(self.folders_panel)
         self.root_space = QWidget()
@@ -127,7 +137,7 @@ class MaterialsPage(QWidget):
         self.subject.currentIndexChanged.connect(self.switch_subject)
         self.search = QLineEdit()
         self.search.setAccessibleName("Search materials")
-        self.search.setPlaceholderText("Search titles, topics or tags")
+        self.search.setMaximumWidth(370)
         self.search.setClearButtonEnabled(True)
         self.search.textChanged.connect(self.render_rows)
         self.add_button = button("Other material",lambda:self.edit(None))
@@ -152,6 +162,7 @@ class MaterialsPage(QWidget):
         ), "Folder actions")
         folder_tools.addWidget(self.folder_actions)
         folder_tools.addStretch()
+        folder_tools.addWidget(self.search, 1)
         files_layout.addLayout(folder_tools)
 
         context = QHBoxLayout()
@@ -210,6 +221,11 @@ class MaterialsPage(QWidget):
         self.root_space.hide()
         self.contents.show()
 
+    def filter_subjects(self, text):
+        matches = self.folders.filter_names(text)
+        self.folders.setVisible(matches > 0)
+        self.subject_matches.setVisible(bool(text.strip()) and matches == 0)
+
     def activate_folder(self,item):
         self.open_subject(item.data(Qt.ItemDataRole.UserRole))
 
@@ -227,12 +243,14 @@ class MaterialsPage(QWidget):
         folder = item.data(0, Qt.ItemDataRole.UserRole + 1)
         if folder is not None:
             self.folder = folder
+            self.search.clear()
             self.render_folder()
         else:
             self.open_selected()
 
     def back_to_subject(self):
         self.folder = None
+        self.search.clear()
         self.render_folder()
 
     def new_folder(self):
@@ -340,6 +358,10 @@ class MaterialsPage(QWidget):
 
     def refresh(self,data,folders=(), *, workspace=None):
         subjects, subject, self.topics, self.rows, self.coursework = data
+        if self.library_workspace != workspace:
+            self.library_workspace = workspace
+            self.subject_search.clear()
+            self.search.clear()
         self.subject.blockSignals(True)
         self.subject.clear()
         for key,name,semester in subjects:
@@ -356,12 +378,12 @@ class MaterialsPage(QWidget):
         self.root_hint.setText("Open a subject to find its PDFs." if subjects else
                                "Add a subject to give your PDFs a home." if workspace is not None else
                                "Create an academic year before adding subject PDFs.")
-        self.folders.setVisible(bool(subjects))
+        self.subject_search.setVisible(bool(subjects))
         for key, name, _ in subjects:
             item = self.folders.add_card(key, name, "Open PDFs")
             if key == focus_key:
                 self.folders.setCurrentItem(item)
-        self.folders.fit()
+        self.filter_subjects(self.subject_search.text())
         QTimer.singleShot(0, self.folders.fit)
         self.folders_panel.setVisible(self.folder_mode)
         self.contents.setVisible(not self.folder_mode)
@@ -382,16 +404,20 @@ class MaterialsPage(QWidget):
         if self.folder is not None:
             breadcrumb += f" / {names[self.folder]}"
         self.breadcrumb.setText(breadcrumb)
+        self.search.setPlaceholderText("Find PDFs in this folder" if self.folder is not None else
+                                       "Find PDFs in this subject")
         self.render_rows()
 
     def render_rows(self,*_):
         selected = self.selected()
-        search = self.search.text().strip().casefold()
+        terms = self.search.text().casefold().split()
+        search_subject = bool(terms and self.folder is None)
+        names = dict(self.subfolders)
         matches = 0
         self.tree.clear()
         if self.folder is None and self.task is None:
             for key, name in self.subfolders:
-                if not search or search in name.casefold():
+                if all(term in name.casefold() for term in terms):
                     folder_item = QTreeWidgetItem([name, "Folder"])
                     folder_item.setIcon(0, nav_icon("workspace", "#82b4a4"))
                     folder_item.setData(0, Qt.ItemDataRole.UserRole + 1, key)
@@ -399,26 +425,33 @@ class MaterialsPage(QWidget):
                     matches += 1
         for row in self.rows:
             linked = row["topic_title"] or row["coursework_title"] or ""
-            if self.task is None and row["pdf_folder"] != self.folder:
+            if self.task is None and not search_subject and row["pdf_folder"] != self.folder:
                 continue
             if self.task is not None and row["coursework"] != self.task:
                 continue
-            if search and not any(search in value.casefold() for value in (row["title"],row["tags"],linked)):
+            location = names.get(row["pdf_folder"], "Subject files")
+            searchable = " ".join((row["title"], row["tags"], linked, location)).casefold()
+            if not all(term in searchable for term in terms):
                 continue
-            item = QTreeWidgetItem([row["title"], SOURCE_LABELS[row["kind"]]])
+            item = QTreeWidgetItem([row["title"], location if search_subject else SOURCE_LABELS[row["kind"]]])
+            item.setToolTip(1, location)
             item.setData(0,Qt.ItemDataRole.UserRole,row)
             self.tree.addTopLevelItem(item)
             matches += 1
             if selected and row["id"] == selected["id"]:
                 self.tree.setCurrentItem(item)
+        self.tree.headerItem().setText(1, "Folder" if search_subject else "Source")
         self.file_list.setVisible(matches > 0)
         task_title = dict(self.coursework).get(self.task)
         self.clear_task.setVisible(task_title is not None)
+        count = f"{matches} item" if matches == 1 else f"{matches} items"
         if task_title:
-            self.hint.setText(f"{task_title}  ·  {matches} linked materials")
+            self.hint.setText(f"{task_title} · {count} linked")
+        elif terms:
+            scope = "this subject" if search_subject else "this folder"
+            self.hint.setText(f"{count} found in {scope}." if matches else f"No matches in {scope}.")
         elif self.subject.currentData() is not None:
-            self.hint.setText(f"{matches} materials" if matches else
-                              "No matching materials." if search else "No PDFs here yet. Use Add PDFs to upload files.")
+            self.hint.setText(count if matches else "No PDFs here yet. Use Add PDFs to upload files.")
         else:
             self.hint.setText("Create a subject in Workspace before adding materials.")
         self.enable_actions()

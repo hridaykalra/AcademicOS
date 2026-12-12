@@ -18,6 +18,10 @@ class TaskDialog(QDialog):
         self.resize(450, 230)
         self.row = row or {}
         subjects, topics = choices
+        subjects = list(subjects)
+        linked_subject = self.row.get("subject")
+        if linked_subject is not None and all(key != linked_subject for key, _ in subjects):
+            subjects.append((linked_subject, f"{self.row['subject_name']} (archived)"))
         self.topics = list(topics)
         linked_topic = self.row.get("topic")
         if linked_topic is not None and all(topic[0] != linked_topic for topic in topics):
@@ -316,7 +320,9 @@ class TodayPage(QWidget):
             item.setData(0, Qt.ItemDataRole.UserRole, row)
             item.setCheckState(0, Qt.CheckState.Checked if row["done"] else Qt.CheckState.Unchecked)
             if row["topic_name"]:
-                item.setToolTip(0, f"Syllabus topic: {row['topic_name']}")
+                unit = row.get("unit_title")
+                path = f"{unit} / {row['topic_name']}" if unit else row["topic_name"]
+                item.setToolTip(0, f"Syllabus topic: {path}")
             if group:
                 self.groups[group].addChild(item)
             else:

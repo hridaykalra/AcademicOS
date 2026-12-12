@@ -21,14 +21,16 @@ def save_task(db, workspace, key, title, day, subject=None, topic=None):
         JOIN course c ON c.id=y.course WHERE t.id=? AND t.archived=0 AND c.archived=0""",
         (workspace,)).fetchone():
         raise ValueError("Create or choose a workspace first.")
-    if topic is not None:
-        retained_link = db.execute("""SELECT 1 FROM daily_task
-            WHERE id=? AND semester=? AND subject=? AND topic=?""",
-            (key, workspace, subject, topic)).fetchone()
-        if not retained_link and active_leaf_subject(db, topic) != subject:
-            raise ValueError("Choose a topic from the selected subject.")
-    if subject is not None and not db.execute("""SELECT 1 FROM subject
-          WHERE id=? AND semester=? AND archived=0""",(subject,workspace)).fetchone():
+    existing = db.execute("SELECT subject,topic FROM daily_task WHERE id=? AND semester=?",
+                          (key, workspace)).fetchone() if key is not None else None
+    if key is not None and existing is None:
+        raise ValueError("This task is no longer available.")
+    same_subject = existing is not None and existing["subject"] == subject
+    same_link = same_subject and existing["topic"] == topic
+    if topic is not None and not same_link and active_leaf_subject(db, topic) != subject:
+        raise ValueError("Choose a topic from the selected subject.")
+    if subject is not None and not same_subject and not db.execute("""SELECT 1 FROM subject
+          WHERE id=? AND semester=? AND archived=0""", (subject, workspace)).fetchone():
         raise ValueError("Choose a subject in this workspace.")
     if key is None:
         return db.execute("""INSERT INTO daily_task(semester,subject,topic,title,due_date)
@@ -68,7 +70,7 @@ def delete_task(db,workspace,key):
 def read_tasks(database,workspace,day=None, *, include_all=False):
     day=(day or local_day()).isoformat()
     with closing(connect(database)) as db:
-        tasks=[dict(row) for row in db.execute("""SELECT d.*,s.name AS subject_name,t.title AS topic_name,
+        tasks=[dict(row) for row in db.execute("""SELECT d.*,s.name AS subject_name,t.title AS topic_name,u.title AS unit_title,
           CASE WHEN current_topic.id IS NOT NULL AND u.archived=0 AND s.archived=0
              AND NOT EXISTS (SELECT 1 FROM topic c WHERE c.parent_topic=t.id AND c.archived=0)
              AND NOT EXISTS (SELECT 1 FROM topic p WHERE p.id=t.parent_topic AND p.archived=1)

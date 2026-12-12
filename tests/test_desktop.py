@@ -570,6 +570,103 @@ class DesktopTests(unittest.TestCase):
                 self.wait_for(shell.navigation.isEnabled)
                 shell.close()
 
+    def test_returning_student_finds_files_and_keeps_drafts_in_their_year(self):
+        from academicos.application.assignments import read_assignments, save_assignment
+        from academicos.application.materials import add_pdfs, save_pdf_folder
+        from academicos.application.tasks import local_day, read_tasks, save_task
+        from academicos.application.workspace import Record, Workspace, archive_record, create_workspace, save_record, select_semester
+
+        with TemporaryDirectory() as directory:
+            profile = Path(directory)
+            database = profile / "academic.sqlite3"
+            initialize(database)
+            write = Workspace(database).write
+            start, end = "2026-01-01", "2027-01-01"
+            first = write(create_workspace, "First year", start, end)
+            subject = write(save_record, "subject", Record(0, "Optics", first, False))
+            archived = write(save_record, "subject", Record(0, "Previous class", first, False))
+            write(save_task, first, None, "Review old notes", local_day().isoformat(), archived)
+            write(archive_record, "subject", archived, True)
+            write(save_record, "subject", Record(0, "Chemistry", first, False))
+            write(save_assignment, first, None, "Optics report")
+            second = write(create_workspace, "Second year", start, end)
+            write(save_record, "subject", Record(0, "Optics", second, False))
+            write(save_assignment, second, None, "Research outline")
+            write(select_semester, first)
+            folder = write(save_pdf_folder, subject, "Week 4")
+            handout = profile / "Diffraction handout.pdf"
+            write_pdf(handout, b"BT /F1 12 Tf 30 700 Td (Diffraction) Tj ET")
+            write(add_pdfs, profile, subject, [handout], folder)
+
+            shell = Shell(profile, database)
+            shell.resize(800, 600)
+            shell.show()
+            try:
+                self.wait_for(shell.navigation.isEnabled)
+                self.assertEqual(shell.navigation.period.currentText(), "First year")
+                self.assertGreater(shell.navigation.period.width(), shell.navigation.sidebar.width())
+                shell.navigation.setCurrentWidget(shell.syllabus)
+                self.wait_for(shell.navigation.isEnabled)
+                page = shell.syllabus
+                page.subject_search.setText("chem")
+                self.assertEqual([page.cards.item(i).isHidden() for i in range(2)], [False, True])
+                page.subject_search.setText("missing")
+                self.assertTrue(page.subject_matches.isVisible())
+
+                shell.navigation.setCurrentWidget(shell.materials)
+                self.wait_for(shell.navigation.isEnabled)
+                shell.materials.subject_search.setText("Opt")
+                shell.materials.folders.itemClicked.emit(shell.materials.folders.item(1))
+                self.wait_for(shell.navigation.isEnabled)
+                view = shell.materials
+                self.assertTrue(view.search.isVisible())
+                view.search.setText("diffraction")
+                document = view.tree.topLevelItem(0)
+                self.assertEqual((document.text(0), document.text(1)), ("Diffraction handout", "Week 4"))
+                view.tree.setCurrentItem(document)
+                handout.unlink()
+                with patch("academicos.ui.materials.QDesktopServices.openUrl", return_value=True) as opened:
+                    view.open_button.click()
+                    self.assertTrue(Path(opened.call_args.args[0].toLocalFile()).is_file())
+
+                shell.navigation.setCurrentWidget(shell.assignments)
+                self.wait_for(shell.navigation.isEnabled)
+                assignments = shell.assignments
+                assignments.list.setCurrentItem(assignments.list.topLevelItem(0))
+                QTest.keyClick(assignments.list, Qt.Key.Key_F2)
+                self.assertTrue(assignments.cancel.isVisible())
+                assignments.title.setText("Revised optics report")
+                for year in (second, first):
+                    combo = shell.navigation.period
+                    combo.setCurrentIndex(combo.findData(year))
+                    combo.activated.emit(combo.currentIndex())
+                    self.wait_for(lambda: shell.navigation.isEnabled() and assignments.workspace == year)
+                    self.assertIs(shell.navigation.currentWidget(), assignments)
+                    if year == second:
+                        self.assertEqual(assignments.title.text(), "")
+                        self.assertEqual(assignments.list.topLevelItem(0).text(0), "Research outline")
+                self.assertEqual(assignments.title.text(), "Revised optics report")
+                self.assertEqual(assignments.save_button.text(), "Save assignment")
+                QTest.keyClick(assignments.title, Qt.Key.Key_Return)
+                self.wait_for(lambda: shell.navigation.isEnabled() and
+                              read_assignments(database, first)[0]["title"] == "Revised optics report")
+
+                shell.navigation.setCurrentWidget(shell.today)
+                self.wait_for(shell.navigation.isEnabled)
+                shell.today.tasks.setCurrentItem(shell.today.tasks.topLevelItem(0))
+                QTest.keyClick(shell.today.tasks, Qt.Key.Key_F2)
+                self.wait_for(lambda: any(dialog.isVisible() for dialog in shell.findChildren(TaskDialog)))
+                dialog = next(dialog for dialog in shell.findChildren(TaskDialog) if dialog.isVisible())
+                self.assertEqual(dialog.subject.currentData(), archived)
+                dialog.title.setText("Review old lecture notes")
+                dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Save).click()
+                self.wait_for(shell.navigation.isEnabled)
+                rows, _ = read_tasks(database, first)
+                self.assertEqual((rows[0]["title"], rows[0]["subject"]), ("Review old lecture notes", archived))
+            finally:
+                self.wait_for(shell.navigation.isEnabled)
+                shell.close()
+
     def test_study_plan_hands_off_to_focusforge_and_stays_workspace_scoped(self):
         from datetime import timedelta
 

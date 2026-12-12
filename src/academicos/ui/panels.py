@@ -139,6 +139,7 @@ class SubjectCards(QListWidget):
     def add_card(self, key, title, caption="", meter=None):
         item = QListWidgetItem()
         item.setData(Qt.ItemDataRole.UserRole, key)
+        item.setData(Qt.ItemDataRole.UserRole + 1, title)
         item.setData(Qt.ItemDataRole.AccessibleTextRole, f"{title}: {caption}" if caption else title)
         card = QWidget()
         card.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
@@ -154,13 +155,28 @@ class SubjectCards(QListWidget):
         self.setItemWidget(item, card)
         return item
 
+    def filter_names(self, text):
+        terms = text.casefold().split()
+        visible = 0
+        for index in range(self.count()):
+            item = self.item(index)
+            name = item.data(Qt.ItemDataRole.UserRole + 1).casefold()
+            match = all(term in name for term in terms)
+            item.setHidden(not match)
+            visible += match
+        if self.currentItem() is not None and self.currentItem().isHidden():
+            self.setCurrentItem(None)
+        self.fit()
+        return visible
+
     def fit(self):
         width = max(1, self.viewport().width() - 2)
         columns = max(1, width // 255)
         self.setGridSize(QSize(width // columns, 88))
         for index in range(self.count()):
             self.item(index).setSizeHint(QSize(max(1, width // columns - 8), 80))
-        self.setFixedHeight(88 * ((self.count() + columns - 1) // columns) + 4)
+        visible = sum(not self.item(index).isHidden() for index in range(self.count()))
+        self.setFixedHeight(88 * ((visible + columns - 1) // columns) + 4)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)

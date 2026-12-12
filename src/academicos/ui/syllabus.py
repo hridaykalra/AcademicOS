@@ -370,13 +370,26 @@ class SyllabusPage(QWidget):
         super().__init__()
         layout = QVBoxLayout(self)
         self.last_subject = None
+        self.library_workspace = None
         self.library, shelf_layout = panel()
         self.cards = SubjectCards(self.choose_subject)
         self.cards.setAccessibleName("Subjects and syllabus coverage")
         self.library_hint = label()
         shelf_layout.addWidget(self.library_hint)
         self.first_subject = button("Add your first subject", self.subject_requested.emit, primary=True)
-        shelf_layout.addWidget(self.first_subject, 0, Qt.AlignmentFlag.AlignLeft)
+        library_tools = QHBoxLayout()
+        library_tools.addWidget(self.first_subject)
+        self.subject_search = QLineEdit()
+        self.subject_search.setPlaceholderText("Find a subject")
+        self.subject_search.setAccessibleName("Find a subject")
+        self.subject_search.setClearButtonEnabled(True)
+        self.subject_search.setMaximumWidth(350)
+        self.subject_search.textChanged.connect(self.filter_subjects)
+        library_tools.addWidget(self.subject_search, 1)
+        library_tools.addStretch()
+        shelf_layout.addLayout(library_tools)
+        self.subject_matches = label()
+        shelf_layout.addWidget(self.subject_matches)
         shelf_layout.addWidget(self.cards)
         layout.addWidget(self.library)
         self.library_space = QWidget()
@@ -476,6 +489,12 @@ class SyllabusPage(QWidget):
         meter.setTextVisible(False)
         meter.setMaximumHeight(6)
         return meter
+
+    def filter_subjects(self, text):
+        matches = self.cards.filter_names(text)
+        self.cards.setVisible(matches > 0)
+        self.subject_matches.setText("No subjects match your search.")
+        self.subject_matches.setVisible(bool(text.strip()) and matches == 0)
 
     def choose_subject(self, item):
         self.subject_changed.emit(item.data(Qt.ItemDataRole.UserRole))
@@ -590,6 +609,10 @@ class SyllabusPage(QWidget):
 
     def refresh(self, data, coverages=(), *, workspace=None):
         subjects, selection, units, topics = data
+        if workspace != self.library_workspace:
+            self.library_workspace = workspace
+            self.last_subject = None
+            self.subject_search.clear()
         same_subject = selection == self.subject.currentData()
         previous = self.node() if same_subject else None
         expanded = {self.tree.topLevelItem(i).data(0, Qt.ItemDataRole.UserRole + 1)
@@ -629,7 +652,8 @@ class SyllabusPage(QWidget):
             if scroll is not None:
                 QTimer.singleShot(0, lambda: scroll.ensureWidgetVisible(self.cards.itemWidget(anchor))
                                   if self.cards.currentItem() is anchor else None)
-        self.cards.setVisible(bool(subjects))
+        self.subject_search.setVisible(bool(subjects))
+        self.filter_subjects(self.subject_search.text())
         self.first_subject.setText("Add subject" if subjects else
                                    "Add your first subject" if workspace is not None else "Create workspace")
         self.library_hint.setText("Choose a subject to open its syllabus." if subjects else

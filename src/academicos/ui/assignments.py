@@ -15,6 +15,7 @@ class AssignmentsPage(QWidget):
         super().__init__()
         self.workspace = None
         self.editing = None
+        self.drafts = {}
         layout = QVBoxLayout(self)
         card, content = panel("Assignment checklist")
         self.title = QLineEdit()
@@ -49,11 +50,23 @@ class AssignmentsPage(QWidget):
         self.refresh(None, ())
 
     def refresh(self, workspace, rows):
-        if workspace != self.workspace:
+        switched = workspace != self.workspace
+        if switched:
+            if self.workspace is not None and (self.editing is not None or self.title.text().strip()):
+                self.drafts[self.workspace] = (self.editing, self.title.text())
             self.cancel_edit()
         self.workspace = workspace
         current = self.list.currentItem()
-        key = current.data(0, Qt.ItemDataRole.UserRole) if current and workspace is not None else None
+        key = current.data(0, Qt.ItemDataRole.UserRole) if current and not switched else None
+        if switched and workspace in self.drafts:
+            editing, title = self.drafts.pop(workspace)
+            if editing is None or any(row["id"] == editing for row in rows):
+                self.editing = editing
+                self.title.setText(title)
+                if editing is not None:
+                    key = editing
+                    self.save_button.setText("Save assignment")
+                    self.cancel.show()
         self.list.blockSignals(True)
         self.list.clear()
         for row in rows:
