@@ -1,0 +1,70 @@
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from time import monotonic
+import unittest
+
+os.environ["QT_QPA_PLATFORM"] = "offscreen"
+os.environ.pop("QT_QPA_PLATFORMTHEME", None)
+
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QDialogButtonBox
+
+from academicos.storage.database import initialize
+from academicos.ui.shell import Shell
+from academicos.ui.workspace import RecordDialog
+
+
+class DesktopTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+        cls.app.setQuitOnLastWindowClosed(False)
+
+    def wait_for(self, condition):
+        deadline = monotonic() + 3
+        while not condition() and monotonic() < deadline:
+            QTest.qWait(10)
+        self.assertTrue(condition())
+
+    def test_create_workspace_and_select_period(self):
+        with TemporaryDirectory() as directory:
+            profile = Path(directory)
+            database = profile / "academic.sqlite3"
+            initialize(database)
+            shell = Shell(profile, database)
+            shell.show()
+            try:
+                self.wait_for(shell.tabs.isEnabled)
+                shell.tabs.setCurrentWidget(shell.editor)
+                page = shell.editor
+                for kind, title in (
+                    ("course", "Science"), ("academic_year", "2026"),
+                    ("semester", "Autumn"), ("subject", "Optics"),
+                ):
+                    self.assertTrue(page.add_buttons[kind].isEnabled())
+                    page.add_buttons[kind].click()
+                    dialog = next(item for item in reversed(page.findChildren(RecordDialog))
+                                  if item.isVisible())
+                    dialog.name.setText(title)
+                    dialog.findChild(QDialogButtonBox).button(
+                        QDialogButtonBox.StandardButton.Save
+                    ).click()
+                    self.wait_for(lambda: shell.tabs.isEnabled() and
+                                  any(record.name == title for record in
+                                      shell.workspace.snapshot()[0][kind]))
+                    roots = page.tree
+                    item = roots.findItems(title, self.match_flags())[0]
+                    roots.setCurrentItem(item)
+                page.tree.setCurrentItem(page.tree.currentItem().parent())
+                page.select_button.click()
+                self.wait_for(lambda: "1 active subjects" in shell.summary.text())
+                self.assertIn("Autumn", shell.summary.text())
+            finally:
+                self.wait_for(shell.tabs.isEnabled)
+                shell.close()
+
+    @staticmethod
+    def match_flags():
+        from PySide6.QtCore import Qt
+        return Qt.MatchFlag.MatchExactly | Qt.MatchFlag.MatchRecursive

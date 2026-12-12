@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=AcademicOS
+Comment=Plan academic work and focused study
+Exec=academicos
+Icon=academicos
+Terminal=false
+Categories=Education;Utility;

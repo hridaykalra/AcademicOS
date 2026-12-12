@@ -1,0 +1,179 @@
+"""Keyboard-accessible academic workspace editor."""
+
+from datetime import date
+
+from PySide6.QtCore import QDate, Qt, Signal
+from PySide6.QtWidgets import (
+    QDateEdit, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QLabel,
+    QLineEdit, QPushButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
+)
+
+from ..application.workspace import Record, archive_record, save_record, select_semester
+
+
+LABELS = {"course": "Programme", "academic_year": "Academic year",
+          "semester": "Teaching period", "subject": "Subject"}
+PARENTS = {"course": None, "academic_year": "course",
+           "semester": "academic_year", "subject": "semester"}
+
+
+class RecordDialog(QDialog):
+    def __init__(self, kind, record, parent):
+        super().__init__(parent)
+        self.kind, self.record = kind, record
+        self.setWindowTitle(("Edit " if record.id else "Add ") + LABELS[kind].lower())
+        layout = QFormLayout(self)
+        self.name = QLineEdit(record.name)
+        layout.addRow("&Name", self.name)
+        if kind in ("academic_year", "semester"):
+            self.start = QDateEdit(QDate.fromString(record.start, "yyyy-MM-dd"))
+            self.end = QDateEdit(QDate.fromString(record.end, "yyyy-MM-dd"))
+            for field in (self.start, self.end):
+                field.setCalendarPopup(True)
+                field.setDisplayFormat("yyyy-MM-dd")
+            layout.addRow("&Start", self.start)
+            layout.addRow("&End", self.end)
+        if kind == "subject":
+            self.code = QLineEdit(record.code or "")
+            self.credits = QLineEdit("" if record.credits is None else str(record.credits))
+            layout.addRow("Subject &code", self.code)
+            layout.addRow("C&redits", self.credits)
+        self.error = QLabel()
+        self.error.setWordWrap(True)
+        layout.addRow(self.error)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addRow(buttons)
+
+    def value(self):
+        start = end = code = credits = None
+        if self.kind in ("academic_year", "semester"):
+            start = self.start.date().toString("yyyy-MM-dd")
+            end = self.end.date().toString("yyyy-MM-dd")
+        if self.kind == "subject":
+            code = self.code.text().strip() or None
+            text = self.credits.text().strip()
+            if text:
+                from math import isfinite
+                try:
+                    credits = float(text)
+                except ValueError:
+                    raise ValueError("Credits must be a nonnegative number.") from None
+                if not isfinite(credits) or credits < 0:
+                    raise ValueError("Credits must be a nonnegative number.")
+        return Record(self.record.id, self.name.text(), self.record.parent,
+                      self.record.archived, start, end, code, credits)
+
+
+class WorkspacePage(QWidget):
+    write_requested = Signal(object, object, object)
+
+    def __init__(self):
+        super().__init__()
+        layout = QVBoxLayout(self)
+        self.tree = QTreeWidget()
+        self.tree.setHeaderLabels(["Academic structure", "Dates / status"])
+        self.tree.setColumnWidth(0, 270)
+        self.tree.currentItemChanged.connect(self.update_actions)
+        layout.addWidget(self.tree)
+        buttons = QHBoxLayout()
+        self.add_buttons = {}
+        for kind, name in LABELS.items():
+            button = QPushButton("Add " + name.lower())
+            button.clicked.connect(lambda checked=False, target=kind: self.add(target))
+            buttons.addWidget(button)
+            self.add_buttons[kind] = button
+        layout.addLayout(buttons)
+        actions = QHBoxLayout()
+        self.edit_button = QPushButton("&Edit")
+        self.edit_button.clicked.connect(self.edit)
+        self.archive_button = QPushButton("&Archive")
+        self.archive_button.clicked.connect(self.archive)
+        self.select_button = QPushButton("Set &active period")
+        self.select_button.clicked.connect(self.select)
+        for button in (self.edit_button, self.archive_button, self.select_button):
+            actions.addWidget(button)
+        actions.addStretch()
+        layout.addLayout(actions)
+        self.update_actions()
+
+    def current(self):
+        item = self.tree.currentItem()
+        return item.data(0, Qt.ItemDataRole.UserRole) if item else (None, None)
+
+    def update_actions(self, *_):
+        kind, record = self.current()
+        for target, button in self.add_buttons.items():
+            button.setEnabled(target == "course" or kind == PARENTS[target])
+        self.edit_button.setEnabled(record is not None)
+        self.archive_button.setEnabled(kind in ("course", "semester", "subject"))
+        self.archive_button.setText("&Unarchive" if record and record.archived else "&Archive")
+        self.select_button.setEnabled(kind == "semester" and not record.archived)
+
+    def refresh(self, snapshot, selection=None):
+        records, active = snapshot
+        if selection is None:
+            kind, record = self.current()
+            selection = (kind, record.id) if record else None
+        self.tree.clear()
+        items = {}
+        for kind, members in records.items():
+            for record in members:
+                status = "Archived" if record.archived else ""
+                if kind == "semester" and record.id == active:
+                    status = "Active"
+                dates = f"{record.start} to {record.end}" if record.start else ""
+                item = QTreeWidgetItem([record.name, " · ".join(filter(None, (dates, status)))])
+                item.setData(0, Qt.ItemDataRole.UserRole, (kind, record))
+                parent = items.get((PARENTS[kind], record.parent))
+                if parent is None:
+                    self.tree.addTopLevelItem(item)
+                else:
+                    parent.addChild(item)
+                items[kind, record.id] = item
+        self.tree.expandAll()
+        if selection in items:
+            self.tree.setCurrentItem(items[selection])
+        self.update_actions()
+
+    def add(self, kind):
+        _, parent = self.current()
+        today = date.today()
+        start = parent.start if kind == "semester" else date(today.year, 1, 1).isoformat()
+        end = parent.end if kind == "semester" else date(today.year, 12, 31).isoformat()
+        self.open_editor(kind, Record(0, "", None if kind == "course" else parent.id,
+                                      False, start, end))
+
+    def edit(self):
+        self.open_editor(*self.current())
+
+    def open_editor(self, kind, record):
+        dialog = RecordDialog(kind, record, self)
+        def accepted():
+            try:
+                value = dialog.value()
+            except ValueError as error:
+                dialog.error.setText(str(error))
+                dialog.open()
+                return
+            def complete(result, error):
+                if error:
+                    dialog.error.setText(error)
+                    dialog.open()
+                else:
+                    dialog.deleteLater()
+            self.write_requested.emit(save_record, (kind, value), complete)
+        dialog.accepted.connect(accepted)
+        dialog.rejected.connect(dialog.deleteLater)
+        dialog.open()
+
+    def archive(self):
+        kind, record = self.current()
+        self.write_requested.emit(archive_record, (kind, record.id, not record.archived), None)
+
+    def select(self):
+        _, record = self.current()
+        self.write_requested.emit(select_semester, (record.id,), None)

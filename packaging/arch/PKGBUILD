@@ -1,0 +1,19 @@
+pkgname=academicos
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Local academic planning with integrated FocusForge'
+arch=('any')
+license=('LicenseRef-Unlicensed')
+depends=('python' 'pyside6')
+optdepends=('qt6-wayland: native Wayland support')
+source=("${pkgname}-${pkgver}.tar.gz")
+sha256sums=('SKIP')
+
+package() {
+    cd "${pkgname}-${pkgver}"
+    install -d "$pkgdir/usr/lib/academicos"
+    cp -r src/academicos "$pkgdir/usr/lib/academicos/"
+    install -Dm755 packaging/arch/academicos "$pkgdir/usr/bin/academicos"
+    install -Dm644 packaging/arch/academicos.desktop "$pkgdir/usr/share/applications/academicos.desktop"
+    install -Dm644 packaging/arch/academicos.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/academicos.svg"
+}
