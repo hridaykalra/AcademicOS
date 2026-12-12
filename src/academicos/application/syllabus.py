@@ -55,7 +55,7 @@ def _verify_subject(db, subject):
         raise ValueError("Choose an active subject.")
 
 
-def accept_outline(db, subject, text, command_key):
+def accept_outline(db, subject, text, command_key, original=None):
     receipt = db.execute("SELECT result_id FROM command_receipt WHERE command_key = ?",
                          (command_key,)).fetchone()
     if receipt:
@@ -63,6 +63,9 @@ def accept_outline(db, subject, text, command_key):
     _verify_subject(db, subject)
     rows = parse_outline(text)
     now = int(time())
+    if original:
+        db.execute("INSERT INTO syllabus_source(subject,raw_text,imported_utc) VALUES (?,?,?)",
+                   (subject,original,now))
     position = db.execute("SELECT coalesce(max(position), -1) FROM unit WHERE subject = ?",
                           (subject,)).fetchone()[0]
     unit = parent = None
@@ -220,3 +223,22 @@ def workspace_coverage(database, semester):
             AND NOT EXISTS (SELECT 1 FROM topic c WHERE c.parent_topic=t.id AND c.archived=0)""",
             (semester,)).fetchone()
         return counts[1], counts[0]
+
+
+def read_original_pastes(database, subject):
+    with closing(connect(database)) as db:
+        return [row[0] for row in db.execute("""SELECT raw_text FROM syllabus_source
+            WHERE subject=? ORDER BY id DESC""", (subject,))]
+
+
+def subject_coverages(database, semester):
+    with closing(connect(database)) as db:
+        rows=db.execute("""SELECT s.id,s.name,count(t.id),count(t.id) FILTER (WHERE (
+                 SELECT coverage FROM topic_event e WHERE e.topic=t.id AND e.coverage IS NOT NULL
+                 ORDER BY e.at_utc DESC,e.id DESC LIMIT 1)='covered')
+            FROM subject s LEFT JOIN unit u ON u.subject=s.id AND u.archived=0
+            LEFT JOIN topic t ON t.unit=u.id AND t.archived=0
+                AND NOT EXISTS (SELECT 1 FROM topic c WHERE c.parent_topic=t.id AND c.archived=0)
+                AND NOT EXISTS (SELECT 1 FROM topic p WHERE p.id=t.parent_topic AND p.archived=1)
+            WHERE s.semester=? AND s.archived=0 GROUP BY s.id ORDER BY s.name,s.id""",(semester,))
+        return [tuple(row) for row in rows]

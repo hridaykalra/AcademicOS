@@ -158,3 +158,34 @@ def create_workspace(db, title, first, last):
     period = save_record(db,"semester",Record(0,title,year,False,first,last))
     select_semester(db,period)
     return period
+
+
+def rename_workspace(db, semester, title):
+    title = title.strip()
+    if not title:
+        raise ValueError("Enter a workspace name.")
+    if db.execute("""SELECT 1 FROM semester WHERE id<>? AND name=? COLLATE NOCASE
+        AND archived=0""", (semester,title)).fetchone():
+        raise ValueError("A workspace already has that name.")
+    previous = db.execute("""SELECT t.name,y.id,y.label,y.course
+        FROM semester t JOIN academic_year y ON y.id=t.academic_year
+        WHERE t.id=? AND t.archived=0""", (semester,)).fetchone()
+    if previous is None:
+        raise ValueError("This workspace is no longer available.")
+    old_name, year, year_label, course = previous
+    db.execute("UPDATE semester SET name=? WHERE id=?", (title, semester))
+    if old_name == year_label:
+        db.execute("""UPDATE academic_year SET label=? WHERE id=?
+            AND NOT EXISTS (SELECT 1 FROM semester WHERE academic_year=? AND id<>?)
+            AND NOT EXISTS (SELECT 1 FROM academic_year WHERE course=? AND label=? AND id<>?)""",
+            (title, year, year, semester, course, title, year))
+
+
+
+def rename_subject(db, key, title):
+    title = title.strip()
+    if not title:
+        raise ValueError("Enter a subject name.")
+    if db.execute("UPDATE subject SET name=? WHERE id=? AND archived=0",
+                  (title, key)).rowcount != 1:
+        raise ValueError("This subject is no longer available.")

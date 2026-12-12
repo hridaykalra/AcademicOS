@@ -82,17 +82,8 @@ class YearDialog(QDialog):
         self.name.setPlaceholderText("For example, Year 2")
         form.addRow("Year name",self.name)
         form.addRow(label("Your subjects, syllabus and PDFs will live in this workspace."))
-        self.dates=QCheckBox("Change year dates")
-        form.addRow(self.dates)
-        self.start=QDateEdit(today)
-        self.end=QDateEdit(today.addYears(1).addDays(-1))
-        for caption,field in (("Starts",self.start),("Ends",self.end)):
-            field.setCalendarPopup(True)
-            field.setDisplayFormat("dd MMM yyyy")
-            form.addRow(caption,field)
-            form.setRowVisible(field,False)
-        self.dates.toggled.connect(lambda checked:(
-            form.setRowVisible(self.start,checked),form.setRowVisible(self.end,checked)))
+        self.first = today.toString("yyyy-MM-dd")
+        self.last = today.addYears(1).addDays(-1).toString("yyyy-MM-dd")
         self.error=label()
         form.addRow(self.error)
         controls=QDialogButtonBox(QDialogButtonBox.StandardButton.Save|QDialogButtonBox.StandardButton.Cancel)
@@ -102,8 +93,7 @@ class YearDialog(QDialog):
         form.addRow(controls)
 
     def values(self):
-        return (self.name.text(),self.start.date().toString("yyyy-MM-dd"),
-                self.end.date().toString("yyyy-MM-dd"))
+        return self.name.text(), self.first, self.last
 
 
 class WorkspacePage(QWidget):

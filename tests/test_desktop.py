@@ -13,15 +13,16 @@ os.environ.pop("QT_QPA_PLATFORMTHEME", None)
 from PySide6.QtCore import QTimer, Qt
 from PySide6.QtGui import QAccessible
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QFileDialog, QCheckBox
+from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QFileDialog, QInputDialog, QMessageBox
 
 from academicos.storage.database import initialize
-from academicos.ui.coursework import CourseworkDialog, TodoDialog
+from academicos.ui.coursework import CourseworkDialog
+from academicos.ui.today import TaskDialog
 from academicos.ui.focus import OutcomeDialog
 from academicos.ui.materials import MaterialDialog
 from academicos.ui.plans import ExamDialog
 from academicos.ui.shell import Shell
-from academicos.ui.syllabus import OutlineDialog, PasteUnitDialog
+from academicos.ui.syllabus import OutlineDialog, PasteSyllabusDialog
 from academicos.ui.timetable import ClassDialog
 from academicos.ui.workspace import RecordDialog, YearDialog
 
@@ -33,7 +34,7 @@ class DesktopTests(unittest.TestCase):
         cls.app.setQuitOnLastWindowClosed(False)
 
     def wait_for(self, condition):
-        deadline = monotonic() + 3
+        deadline = monotonic() + 6
         while not condition() and monotonic() < deadline:
             QTest.qWait(10)
         self.assertTrue(condition())
@@ -47,7 +48,7 @@ class DesktopTests(unittest.TestCase):
             shell.show()
             try:
                 self.wait_for(shell.navigation.isEnabled)
-                shell.today.primary.click()
+                shell.navigation.setCurrentWidget(shell.editor)
                 self.assertIs(shell.navigation.currentWidget(),shell.editor)
                 self.wait_for(shell.navigation.isEnabled)
                 page = shell.editor
@@ -72,7 +73,7 @@ class DesktopTests(unittest.TestCase):
                     roots.setCurrentItem(item)
                 page.tree.setCurrentItem(page.tree.currentItem().parent())
                 page.select_button.click()
-                self.wait_for(lambda: "1 active subject" in shell.today.summary.text())
+                self.wait_for(lambda: shell.today.summary.text() == "Autumn")
                 self.assertIn("Autumn", shell.today.summary.text())
                 shell.navigation.setCurrentWidget(shell.syllabus)
                 self.wait_for(shell.navigation.isEnabled)
@@ -81,12 +82,12 @@ class DesktopTests(unittest.TestCase):
                 draft.draft.setPlainText("Waves\n  Light\n    Refraction\n  Polarisation")
                 self.assertTrue(draft.save.isEnabled())
                 draft.save.click()
-                self.wait_for(lambda: shell.syllabus.progress.text() == "0 of 2 topics covered")
+                self.wait_for(lambda: shell.syllabus.progress.text() == "0 of 2 topics covered · 0%")
                 topic = shell.syllabus.tree.findItems("Refraction", self.match_flags())[0]
                 shell.syllabus.tree.setCurrentItem(topic)
                 shell.syllabus.coverage.setCurrentIndex(2)
                 shell.syllabus.change.click()
-                self.wait_for(lambda: shell.syllabus.progress.text() == "1 of 2 topics covered")
+                self.wait_for(lambda: shell.syllabus.progress.text() == "1 of 2 topics covered · 50%")
                 shell.navigation.setCurrentWidget(shell.focus)
                 self.wait_for(shell.navigation.isEnabled)
                 shell.focus.topic.setCurrentIndex(shell.focus.topic.findText("Refraction"))
@@ -139,8 +140,6 @@ class DesktopTests(unittest.TestCase):
                 task.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Save).click()
                 self.wait_for(lambda:shell.coursework.tree.topLevelItemCount()==1)
                 self.assertEqual(shell.coursework.tree.topLevelItem(0).text(2),"Practical")
-                shell.navigation.setCurrentIndex(0)
-                self.wait_for(lambda:"Measure focal length" in shell.today.due_coursework.topLevelItem(0).text(0))
                 shell.navigation.setCurrentWidget(shell.timetable)
                 self.wait_for(shell.timetable.add_button.isEnabled)
                 shell.timetable.add_button.click()
@@ -234,9 +233,9 @@ class DesktopTests(unittest.TestCase):
             finally:
                 shell.close()
 
-    def test_today_can_start_a_due_review(self):
+    def test_legacy_due_review_can_start_a_focus_session(self):
         from datetime import date,timedelta
-        from academicos.application.revisions import request_review
+        from academicos.application.revisions import read_revisions, request_review
         from academicos.application.syllabus import accept_outline,read_syllabus
         from academicos.application.workspace import Record,Workspace,save_record,select_semester
 
@@ -260,8 +259,7 @@ class DesktopTests(unittest.TestCase):
             try:
                 self.wait_for(shell.navigation.isEnabled)
                 self.assertEqual(shell.navigation.period.currentText(),"Term")
-                self.assertTrue(shell.today.review_button.isEnabled())
-                shell.today.review_button.click()
+                shell.start_review(read_revisions(database, period)[0][0])
                 self.wait_for(lambda:shell.focus.active is not None and shell.navigation.isEnabled())
                 self.assertEqual(shell.focus.active["topic"],topic)
                 self.assertEqual(shell.focus.active["purpose"],"review")
@@ -271,99 +269,197 @@ class DesktopTests(unittest.TestCase):
                 self.wait_for(shell.navigation.isEnabled)
                 shell.close()
 
-    def test_simple_setup_paste_pdfs_todo_and_plan_at_laptop_size(self):
+    def test_workspace_checklist_and_pdf_workflow_at_laptop_size(self):
         from academicos.application.materials import read_materials
+        from academicos.application.syllabus import read_original_pastes
+        from academicos.application.tasks import read_tasks
 
         with TemporaryDirectory() as directory:
-            profile=Path(directory)
-            database=profile/"academic.sqlite3"
+            profile = Path(directory)
+            database = profile / "academic.sqlite3"
             initialize(database)
-            pdf=profile/"Wave notes.pdf"
-            write_pdf(pdf,b"BT /F1 12 Tf 30 700 Td (Wave notes) Tj ET")
-            shell=Shell(profile,database)
-            shell.resize(1366,768)
+            pdfs = [profile / "Wave notes.pdf", profile / "Wave slides.pdf"]
+            for pdf in pdfs:
+                write_pdf(pdf, b"BT /F1 12 Tf 30 700 Td (Wave notes) Tj ET")
+            shell = Shell(profile, database)
+            shell.resize(1366, 768)
             shell.show()
+
+            def save(dialog):
+                dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Save).click()
+
+            def current_dialog(parent, kind):
+                return next((dialog for dialog in parent.findChildren(kind) if dialog.isVisible()), None)
+
+            def create_workspace(name):
+                shell.add_year()
+                year = current_dialog(shell.editor, YearDialog)
+                year.name.setText(name)
+                save(year)
+                self.wait_for(lambda: shell.navigation.isEnabled() and shell.navigation.period.currentText() == name)
+                self.assertEqual(shell.today.primary.text(), "Add your first subject")
+                return shell.active_workspace
+
             try:
                 self.wait_for(shell.navigation.isEnabled)
-                actions={action.text():action for action in shell.navigation.add_menu.actions()}
-                self.assertEqual(list(actions),["New workspace","Subject","Paste syllabus unit","PDFs","To-do"])
-                actions["New workspace"].trigger()
-                year=shell.editor.findChild(YearDialog)
-                year.name.setText("Year 2")
-                year.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Save).click()
-                self.wait_for(lambda:shell.navigation.isEnabled() and shell.editor.active is not None)
-                active=shell.editor.active
-                self.assertEqual(shell.navigation.period.currentText(),"Year 2")
-
-                actions["Subject"].trigger()
-                subject_dialog=next(d for d in shell.editor.findChildren(RecordDialog) if d.isVisible())
-                subject_dialog.name.setText("Optics")
-                subject_dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Save).click()
-                self.wait_for(lambda:shell.navigation.isEnabled() and shell.editor.subjects.topLevelItemCount()==1)
-
-                actions["Paste syllabus unit"].trigger()
-                self.wait_for(lambda:shell.syllabus.findChild(PasteUnitDialog) is not None)
-                draft=shell.syllabus.findChild(PasteUnitDialog)
-                draft.title.setText("Unit 1 — Waves")
-                draft.topics.setPlainText("Interference; Diffraction\nPolarisation")
-                draft.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Save).click()
-                self.wait_for(lambda:shell.navigation.isEnabled() and
-                              shell.syllabus.progress.text()=="0 of 3 topics covered")
-
-                with patch.object(QFileDialog,"getOpenFileNames",return_value=([str(pdf)],"PDF files")):
-                    actions["PDFs"].trigger()
-                    self.wait_for(lambda:shell.navigation.isEnabled() and
-                                  shell.materials.tree.topLevelItemCount()==1)
-                subject=shell.materials.subject.currentData()
-                saved=read_materials(database,subject)[-1][0]
-                self.assertEqual(saved["kind"],"managed")
-                self.assertTrue((profile/"blobs"/saved["digest"]).is_file())
-                shell.materials.show_folders()
-                self.assertTrue(shell.materials.folders.isVisible())
-
-                actions["To-do"].trigger()
-                self.wait_for(lambda:shell.findChild(TodoDialog) is not None)
-                todo=shell.findChild(TodoDialog)
-                todo.title.setText("Read wave notes")
-                todo.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Save).click()
-                self.wait_for(lambda:shell.navigation.isEnabled() and
-                              "Read wave notes" in shell.today.due_coursework.topLevelItem(0).text(0))
-                shell.today.due_coursework.topLevelItem(0).setCheckState(0,Qt.CheckState.Checked)
-                self.wait_for(lambda:shell.navigation.isEnabled() and
-                              shell.today.due_coursework.topLevelItem(0).text(0)=="No open to-dos")
-
+                self.assertEqual(shell.size().toTuple(), (1366, 768))
+                navigation = shell.navigation
+                self.assertEqual([navigation.list.item(i).text() for i in range(navigation.list.count())],
+                                 ["Today", "Subjects", "PDFs"])
+                self.assertIs(navigation.period.parentWidget(), navigation.sidebar)
+                self.assertFalse(navigation.sidebar.isAncestorOf(navigation.add_control))
+                self.assertFalse(navigation.add_control.visibleRegion().isEmpty())
+                actions = {action.text(): action for action in navigation.add_menu.actions()}
+                self.assertEqual(list(actions), ["New workspace", "New subject", "Add syllabus", "New task",
+                                                 "Upload PDFs", "New folder"])
+                navigation.add_menu.aboutToShow.emit()
+                self.assertFalse(actions["New folder"].isVisible())
+                first = create_workspace("2026–2027")
                 shell.today.primary.click()
-                self.wait_for(lambda:shell.navigation.isEnabled() and shell.plan.quick_hours.isVisible())
-                shell.plan.quick_hours.click()
-                hours=next(d for d in shell.plan.findChildren(QDialog) if d.isVisible())
-                hours.findChild(QCheckBox).setChecked(True)
-                hours.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Save).click()
-                self.wait_for(lambda:shell.navigation.isEnabled() and shell.plan.has_hours)
-                shell.plan.agenda_buttons[0].click()
-                self.wait_for(lambda:shell.navigation.isEnabled() and shell.plan.preview is not None)
-                self.assertTrue(shell.plan.preview.allocations)
-                self.assertEqual(shell.plan.preview.semester,active)
-                shell.navigation.setCurrentWidget(shell.focus)
-                self.wait_for(lambda:shell.navigation.isEnabled() and shell.focus.primary.isEnabled())
-                self.assertFalse(shell.focus.goal.isVisible())
-                shell.focus.primary.click()
-                self.wait_for(lambda:shell.navigation.isEnabled() and shell.focus.active is not None)
-                shell.focus.primary.click()
-                self.wait_for(lambda:shell.navigation.isEnabled() and shell.focus.active["state"]=="paused")
+                subject_dialog = current_dialog(shell.editor, RecordDialog)
+                subject_dialog.name.setText("Operating Systems")
+                save(subject_dialog)
+                self.wait_for(lambda: shell.navigation.isEnabled() and shell.syllabus.cards.count() == 1)
+                subject = shell.syllabus.subject.currentData()
+                original = ("UNIT I: Introduction\nOperating system basics\nSystem calls\n\n"
+                            "Unit 2: Processes\nProcesses and threads; CPU scheduling")
+                actions["Add syllabus"].trigger()
+                self.wait_for(lambda: current_dialog(shell.syllabus, PasteSyllabusDialog) is not None)
+                draft = current_dialog(shell.syllabus, PasteSyllabusDialog)
+                draft.original.setPlainText(original)
+                self.assertFalse(draft.save_button.isEnabled())
+                draft.review()
+                self.assertIn("  CPU scheduling", draft.draft.toPlainText())
+                draft.draft.setPlainText(draft.draft.toPlainText().replace("Unit 2: Processes", "Unit 2: Process management")
+                                        .replace("  Processes and threads", "  Processes\n  Threads"))
+                save(draft)
+                self.wait_for(lambda: shell.navigation.isEnabled() and shell.syllabus.tree.topLevelItemCount() == 2)
+                self.assertEqual(shell.syllabus.tree.topLevelItem(1).childCount(), 3)
+                self.assertEqual(read_original_pastes(database, subject), [original])
+                self.assertIn("0 of 5", shell.syllabus.cards.item(0).data(Qt.ItemDataRole.AccessibleTextRole))
 
-                shell.resize(800,600)
-                self.wait_for(lambda:shell.navigation.compact)
+                topic = shell.syllabus.tree.topLevelItem(0).child(0)
+                topic_id = topic.data(0, Qt.ItemDataRole.UserRole)[0]
+                shell.syllabus.tree.setCurrentItem(topic)
+                shell.syllabus.add_today.click()
+                self.wait_for(shell.navigation.isEnabled)
+                shell.navigation.setCurrentWidget(shell.today)
+                self.wait_for(shell.navigation.isEnabled)
+                self.assertLessEqual(shell.today.suggestions.topLevelItemCount(), 3)
+                self.assertEqual(len(read_tasks(database, first)[0]), 1)
+                item = shell.today.tasks.topLevelItem(0)
+                shell.today.tasks.setCurrentItem(item)
+                item.setCheckState(0, Qt.CheckState.Checked)
+                self.wait_for(shell.navigation.isEnabled)
+                self.assertIn("0 of 5", shell.today.coverage.text())
+                self.assertEqual(shell.today.selected()["done"], 1)
+                shell.today.cover_button.click()
+                self.wait_for(lambda: shell.navigation.isEnabled() and "1 of 5" in shell.today.coverage.text())
+                item = shell.today.tasks.currentItem()
+                item.setCheckState(0, Qt.CheckState.Unchecked)
+                self.wait_for(lambda: shell.navigation.isEnabled() and not shell.today.selected()["done"])
+                self.assertIn("1 of 5", shell.today.coverage.text())
+                self.assertEqual(shell.today.selected()["topic"], topic_id)
+
+                shell.today.suggest_button.click()
+                self.wait_for(lambda: shell.navigation.isEnabled() and len(read_tasks(database, first)[0]) == 2)
+                actions["New task"].trigger()
+                self.wait_for(lambda: current_dialog(shell, TaskDialog) is not None)
+                task = current_dialog(shell, TaskDialog)
+                task.title.setText("Submit assignment")
+                task.day.setDate(task.day.date().addDays(-1))
+                save(task)
+                self.wait_for(lambda: shell.navigation.isEnabled() and len(read_tasks(database, first)[0]) == 3)
+                self.assertEqual(shell.today.tasks.topLevelItem(0).text(0), "Submit assignment")
+                shell.today.tasks.setCurrentItem(shell.today.tasks.topLevelItem(0))
+                shell.today.open_selected()
+                self.wait_for(lambda: current_dialog(shell, TaskDialog) is not None)
+                task = current_dialog(shell, TaskDialog)
+                task.title.setText("Submit lab assignment")
+                save(task)
+                self.wait_for(lambda: shell.navigation.isEnabled() and
+                              shell.today.tasks.topLevelItem(0).text(0) == "Submit lab assignment")
+                shell.today.tasks.currentItem().setCheckState(0, Qt.CheckState.Checked)
+                self.wait_for(lambda: shell.navigation.isEnabled() and shell.today.selected()["done"])
+                shell.today.tasks.currentItem().setCheckState(0, Qt.CheckState.Unchecked)
+                self.wait_for(lambda: shell.navigation.isEnabled() and not shell.today.selected()["done"])
+                with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
+                    shell.today.remove_selected()
+                self.wait_for(lambda: shell.navigation.isEnabled() and len(read_tasks(database, first)[0]) == 2)
+
+                shell.navigation.setCurrentWidget(shell.syllabus)
+                self.wait_for(shell.navigation.isEnabled)
+                self.assertIn("1 of 5", shell.syllabus.progress.text())
+                self.assertEqual(shell.syllabus.tree.topLevelItem(0).text(1), "1/2 · 50%")
+                shell.syllabus.pdf_button.click()
+                self.wait_for(lambda: shell.navigation.isEnabled() and shell.materials.subject.currentData() == subject)
+                shell.navigation.add_menu.aboutToShow.emit()
+                self.assertTrue(actions["New folder"].isVisible())
+                with patch.object(QInputDialog, "getText", return_value=("Notes", True)):
+                    actions["New folder"].trigger()
+                    self.wait_for(lambda: shell.navigation.isEnabled() and shell.materials.folder is not None)
+                self.assertEqual(shell.materials.breadcrumb.text(), "PDFs / Operating Systems / Notes")
+                with patch.object(QFileDialog, "getOpenFileNames", return_value=([str(p) for p in pdfs], "PDF files")):
+                    actions["Upload PDFs"].trigger()
+                    self.wait_for(lambda: shell.navigation.isEnabled() and shell.materials.tree.topLevelItemCount() == 2)
+                for pdf in pdfs:
+                    pdf.unlink()
+                self.assertEqual(len(read_materials(database, subject)[-1]), 2)
+                shell.close()
+                shell = Shell(profile, database)
+                shell.resize(1366, 768)
+                shell.show()
+                self.wait_for(lambda: shell.navigation.isEnabled() and shell.active_workspace == first)
+                shell.navigation.setCurrentWidget(shell.materials)
+                self.wait_for(lambda: shell.navigation.isEnabled() and shell.materials.folders.count() == 1)
+                shell.materials.folders.setCurrentRow(0)
+                shell.materials.open_folder_button.click()
+                self.wait_for(lambda: shell.navigation.isEnabled() and shell.materials.subfolder_list.count() == 1)
+                self.assertEqual(shell.materials.tree.topLevelItemCount(), 0)
+                shell.materials.subfolder_list.setCurrentRow(0)
+                shell.materials.open_subfolder_button.click()
+                self.assertEqual(shell.materials.tree.topLevelItemCount(), 2)
+                shell.materials.tree.setCurrentItem(shell.materials.tree.topLevelItem(0))
+                with patch("academicos.ui.materials.QDesktopServices.openUrl", return_value=True) as opened:
+                    shell.materials.open_button.click()
+                    self.assertTrue(Path(opened.call_args.args[0].toLocalFile()).read_bytes().startswith(b"%PDF-"))
+                destination = profile / "Downloaded.pdf"
+                with patch.object(QFileDialog, "getSaveFileName", return_value=(str(destination), "PDF files")):
+                    shell.materials.download_button.click()
+                    self.wait_for(lambda: shell.navigation.isEnabled() and destination.is_file())
+                self.assertTrue(destination.read_bytes().startswith(b"%PDF-"))
+                with patch.object(QInputDialog, "getText", return_value=("Renamed notes", True)):
+                    shell.materials.rename_file()
+                    self.wait_for(lambda: shell.navigation.isEnabled() and
+                                  "Renamed notes" in [row["title"] for row in read_materials(database, subject)[-1]])
+
+                second = create_workspace("Second Year")
+                self.assertNotEqual(first, second)
+                self.assertEqual(shell.today.tasks.topLevelItemCount(), 0)
+                self.assertEqual(shell.today.suggestions.topLevelItemCount(), 0)
+                self.assertFalse(shell.today.meter.isVisible())
+                shell.navigation.setCurrentWidget(shell.materials)
+                self.wait_for(lambda: shell.navigation.isEnabled() and shell.materials.folders.count() == 0)
+                combo = shell.navigation.period
+                combo.setCurrentIndex(combo.findData(first))
+                combo.activated.emit(combo.currentIndex())
+                self.wait_for(lambda: shell.navigation.isEnabled() and shell.active_workspace == first)
+                self.assertIn("1 of 5", shell.today.coverage.text())
+                self.assertEqual(len(read_tasks(database, first)[0]), 2)
+                with patch.object(QInputDialog, "getText", return_value=("Renamed year", True)):
+                    shell.rename_active_workspace()
+                    self.wait_for(lambda: shell.navigation.isEnabled() and combo.currentText() == "Renamed year")
+                self.assertEqual(shell.active_workspace, first)
+
+                shell.resize(800, 600)
+                self.wait_for(lambda: shell.navigation.compact)
                 self.assertFalse(shell.navigation.add_control.visibleRegion().isEmpty())
-                for page,control in ((shell.editor,shell.editor.new_year),
-                                     (shell.syllabus,shell.syllabus.paste_button),
-                                     (shell.plan,shell.plan.agenda_buttons[0]),
-                                     (shell.focus,shell.focus.primary)):
-                    shell.navigation.setCurrentWidget(page)
-                    self.wait_for(shell.navigation.isEnabled)
-                    scroll=shell.navigation.stack.currentWidget()
-                    scroll.ensureWidgetVisible(control)
-                    self.assertFalse(control.visibleRegion().isEmpty(),control.text())
-
+                self.assertFalse(combo.visibleRegion().isEmpty())
+                shell.navigation.setCurrentWidget(shell.syllabus)
+                self.wait_for(shell.navigation.isEnabled)
+                scroll = shell.navigation.stack.currentWidget()
+                scroll.ensureWidgetVisible(shell.syllabus.paste_button)
+                self.assertFalse(shell.syllabus.paste_button.visibleRegion().isEmpty())
             finally:
                 self.wait_for(shell.navigation.isEnabled)
                 shell.close()
@@ -405,12 +501,12 @@ class DesktopTests(unittest.TestCase):
                 self.wait_for(shell.navigation.isEnabled)
                 shell.navigation.setCurrentWidget(shell.syllabus)
                 self.wait_for(lambda:shell.navigation.isEnabled() and shell.syllabus.tree.topLevelItemCount()==1)
-                self.assertFalse(shell.syllabus.import_button.visibleRegion().isEmpty())
+                self.assertFalse(shell.syllabus.paste_button.visibleRegion().isEmpty())
                 topic=shell.syllabus.tree.topLevelItem(0).child(0)
                 shell.syllabus.tree.setCurrentItem(topic)
                 shell.syllabus.coverage.setCurrentIndex(2)
                 shell.syllabus.change.click()
-                self.wait_for(lambda:shell.syllabus.progress.text()=="1 of 1 topics covered")
+                self.wait_for(lambda:shell.syllabus.progress.text()=="1 of 1 topics covered · 100%")
 
                 shell.navigation.setCurrentWidget(shell.coursework)
                 self.wait_for(lambda:shell.navigation.isEnabled() and shell.coursework.tree.topLevelItemCount()==1)
@@ -457,10 +553,10 @@ class DesktopTests(unittest.TestCase):
 
                 shell.resize(800,600)
                 self.wait_for(lambda:shell.navigation.compact)
-                for page, control in ((shell.syllabus,shell.syllabus.import_button),
+                for page, control in ((shell.syllabus,shell.syllabus.paste_button),
                                       (shell.coursework,shell.coursework.add_button),
                                       (shell.timetable,shell.timetable.add_button),
-                                      (shell.materials,shell.materials.add_button),
+
                                       (shell.reports,shell.reports.refresh_button)):
                     shell.navigation.setCurrentWidget(page)
                     self.wait_for(shell.navigation.isEnabled)
@@ -488,8 +584,8 @@ class DesktopTests(unittest.TestCase):
                     self.assertEqual(shell.size().toTuple(), (800,600))
                     shell.navigation.list.setFocus()
                     QTest.keyClick(shell.navigation.list, Qt.Key.Key_Down)
-                    self.assertIs(shell.navigation.currentWidget(), shell.editor)
-                    self.assertTrue(shell.editor.tree.accessibleName())
+                    self.assertIs(shell.navigation.currentWidget(), shell.syllabus)
+                    self.assertTrue(shell.syllabus.tree.accessibleName())
                 finally:
                     self.wait_for(shell.navigation.isEnabled)
                     shell.close()

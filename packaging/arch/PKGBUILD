@@ -1,7 +1,7 @@
 pkgname=academicos
-pkgver=0.4.0
+pkgver=0.5.0
 pkgrel=1
-pkgdesc='Local academic planning with integrated FocusForge'
+pkgdesc='Local syllabus, study checklist, and PDF organizer'
 arch=('any')
 license=('LicenseRef-Unlicensed')
 depends=('python' 'pyside6')

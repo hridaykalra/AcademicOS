@@ -1,235 +1,253 @@
-"""The daily dashboard and its next study action."""
+"""The selected workspace's daily checklist."""
 
-from datetime import datetime
-
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QDate, Qt, Signal
 from PySide6.QtWidgets import (
-    QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QPushButton, QTreeWidget,
-    QTreeWidgetItem, QVBoxLayout, QWidget,
+    QComboBox, QDateEdit, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout,
+    QLineEdit, QMessageBox, QProgressBar, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
-from ..application.revisions import calendar_zone
-from .coursework import deadline_label
-from .plans import stamp
+from ..application.tasks import local_day
+from .panels import actions_menu, button, label, panel, prepare_table
 
 
-def text(value="",name=""):
-    label=QLabel(value)
-    label.setObjectName(name)
-    label.setWordWrap(True)
-    return label
+class TaskDialog(QDialog):
+    def __init__(self, parent, choices, row=None, *, subject=None, topic=None):
+        super().__init__(parent)
+        self.setWindowTitle("Edit task" if row else "New task")
+        self.resize(450, 230)
+        self.row = row or {}
+        subjects, self.topics = choices
+        form = QFormLayout(self)
+        self.title = QLineEdit(self.row.get("title", ""))
+        self.day = QDateEdit(QDate.fromString(self.row.get("due_date", local_day().isoformat()), Qt.DateFormat.ISODate))
+        self.day.setDisplayFormat("ddd, dd MMM yyyy")
+        self.day.setCalendarPopup(True)
+        self.subject = QComboBox()
+        self.subject.addItem("No subject", None)
+        for key, name in subjects:
+            self.subject.addItem(name, key)
+        self.topic = QComboBox()
+        self.error = label()
+        form.addRow("&Title", self.title)
+        form.addRow("&Date", self.day)
+        form.addRow("&Subject (optional)", self.subject)
+        form.addRow("T&opic (optional)", self.topic)
+        form.addRow(self.error)
+        controls = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+        controls.accepted.connect(self.save)
+        controls.rejected.connect(self.reject)
+        form.addRow(controls)
+        self.subject.setCurrentIndex(max(0, self.subject.findData(self.row.get("subject", subject))))
+        self.load_topics()
+        self.topic.setCurrentIndex(max(0, self.topic.findData(self.row.get("topic", topic))))
+        self.subject.currentIndexChanged.connect(self.load_topics)
+        self.topic.currentIndexChanged.connect(self.fill_title)
+        self.fill_title()
+
+    def load_topics(self):
+        self.topic.clear()
+        self.topic.addItem("No syllabus topic", None)
+        for key, subject, title, unit in self.topics:
+            if subject == self.subject.currentData():
+                self.topic.addItem(f"{title} · {unit}", key)
+        self.topic.setEnabled(self.topic.count() > 1)
+
+    def fill_title(self):
+        key = self.topic.currentData()
+        if key is not None and not self.title.text().strip():
+            self.title.setText(next(title for topic, _, title, _ in self.topics if topic == key))
+
+    def save(self):
+        if not self.title.text().strip():
+            self.error.setText("Enter a task title.")
+            self.title.setFocus()
+            return
+        self.accept()
+
+    def values(self):
+        return (self.row.get("id"), self.title.text(), self.day.date().toString(Qt.DateFormat.ISODate),
+                self.subject.currentData(), self.topic.currentData())
 
 
 class TodayPage(QWidget):
-    open_workspace=Signal()
-    add_subject=Signal()
-    paste_syllabus=Signal()
-    open_plan=Signal()
-    open_coursework=Signal()
-    start_block=Signal(object)
-    start_review=Signal(object)
-    add_task=Signal()
-    complete_task=Signal(int)
+    open_workspace = Signal()
+    add_subject = Signal()
+    paste_syllabus = Signal()
+    add_task = Signal()
+    edit_task = Signal(object)
+    delete_task = Signal(int)
+    task_state = Signal(int, bool, bool)
+    add_suggestion = Signal(int)
+    rename_workspace = Signal()
+    backup_requested = Signal()
 
     def __init__(self):
         super().__init__()
-        self.block=None
-        self.has_period=False
-        self.has_subjects=False
-        self.has_outline=False
-        layout=QVBoxLayout(self)
-        layout.setContentsMargins(3,0,3,0)
-        layout.setSpacing(16)
-        layout.addWidget(text(datetime.now(calendar_zone()).strftime("%A, %d %B"),"DateLabel"))
-        layout.addWidget(text("Today","TodayTitle"))
-        self.summary=text("Loading your workspace…","Muted")
-        layout.addWidget(self.summary)
+        layout = QVBoxLayout(self)
+        top, overview = panel()
+        top.setObjectName("StudyHero")
+        self.summary = label("", "HeroTitle")
+        self.coverage = label()
+        self.meter = QProgressBar()
+        self.meter.setAccessibleName("Workspace syllabus coverage")
+        self.meter.setTextVisible(False)
+        self.meter.setFixedHeight(6)
+        overview.addWidget(self.summary)
+        overview.addWidget(self.coverage)
+        overview.addWidget(self.meter)
+        toolbar = QHBoxLayout()
+        self.primary = button("Create workspace", self.primary_action, primary=True)
+        self.options, self.workspace_actions = actions_menu(self, (
+            ("Rename workspace", self.rename_workspace.emit),
+            ("Backup & data", self.backup_requested.emit),
+        ), "Workspace options")
+        toolbar.addWidget(self.primary)
+        toolbar.addStretch()
+        toolbar.addWidget(self.options)
+        overview.addLayout(toolbar)
+        layout.addWidget(top)
 
-        hero=QFrame()
-        hero.setObjectName("StudyHero")
-        actions=QHBoxLayout(hero)
-        actions.setContentsMargins(20,17,20,18)
-        information=QVBoxLayout()
-        information.setSpacing(5)
-        self.hero_label=text("NEXT ACTION","HeroLabel")
-        self.hero_title=text("Your next study session","HeroTitle")
-        self.hero_detail=text("","HeroDetail")
-        for label in (self.hero_label,self.hero_title,self.hero_detail):
-            information.addWidget(label)
-        actions.addLayout(information,1)
-        self.primary=QPushButton("Open workspace")
-        self.primary.setObjectName("Primary")
-        self.primary.clicked.connect(self.primary_action)
-        actions.addWidget(self.primary,0,Qt.AlignmentFlag.AlignVCenter)
-        layout.addWidget(hero)
+        self.checklist, tasks = panel("Study checklist")
+        self.task_hint = label()
+        tasks.addWidget(self.task_hint)
+        self.tasks = prepare_table(QTreeWidget(), ["Task", "Due", "Subject"], [105, 130],
+                                   hierarchy=True, minimum=130)
+        self.tasks.setAccessibleName("Today and overdue tasks")
+        self.tasks.itemChanged.connect(self.mark_task)
+        self.tasks.currentItemChanged.connect(self.update_actions)
+        self.tasks.itemActivated.connect(lambda *_: self.open_selected())
+        tasks.addWidget(self.tasks)
+        self.task_actions, actions = actions_menu(self, (
+            ("Edit task", self.open_selected),
+            ("Delete task", self.remove_selected),
+        ), "Task actions")
+        self.cover_button = button("Complete & mark topic covered", self.complete_and_cover)
+        task_controls = QHBoxLayout()
+        task_controls.addWidget(self.task_actions)
+        task_controls.addWidget(self.cover_button)
+        task_controls.addStretch()
+        tasks.addLayout(task_controls)
+        layout.addWidget(self.checklist, 2)
 
-        self.columns=QGridLayout()
-        self.columns.setSpacing(12)
-        self.revision_list=self.make_list("Revision queue",["Topic","Due","Evidence"])
-        self.revision_list.itemActivated.connect(self.review)
-        self.due_coursework=self.make_list("To-dos",["To-do","Due"])
-        self.due_coursework.itemActivated.connect(lambda *_:self.open_coursework.emit())
-        self.review_button=QPushButton("Start review")
-        self.review_button.setObjectName("Subtle")
-        self.review_button.setEnabled(False)
-        self.review_button.clicked.connect(self.review_selected)
-        self.revisions=self.section("Revision queue",self.revision_list,self.review_button)
-        self.add_task_button=QPushButton("Add to-do")
-        self.add_task_button.setObjectName("Subtle")
-        self.add_task_button.clicked.connect(self.add_task.emit)
-        self.coursework=self.section("To-dos",self.due_coursework,self.add_task_button)
-        self.due_coursework.itemChanged.connect(self.mark_task)
-        layout.addLayout(self.columns,1)
-        self.wide=None
-        self.arrange(False)
-
-    @staticmethod
-    def section(title,table,action):
-        frame=QFrame()
-        frame.setObjectName("Panel")
-        layout=QVBoxLayout(frame)
-        layout.setContentsMargins(12,10,12,12)
-        layout.setSpacing(9)
-        header=QHBoxLayout()
-        header.addWidget(text(title,"SectionTitle"),1)
-        header.addWidget(action)
-        layout.addLayout(header)
-        layout.addWidget(table,1)
-        return frame
-
-    @staticmethod
-    def make_list(name,headers):
-        table=QTreeWidget()
-        table.setAccessibleName(name)
-        table.setHeaderLabels(headers)
-        table.setRootIsDecorated(False)
-        table.setUniformRowHeights(True)
-        table.setMinimumHeight(154)
-        table.header().setSectionResizeMode(0,QHeaderView.ResizeMode.Stretch)
-        table.header().setStretchLastSection(False)
-        table.header().setSectionResizeMode(1,QHeaderView.ResizeMode.Fixed)
-        table.setColumnWidth(1,100)
-        if len(headers)>2:
-            table.setColumnWidth(2,170)
-        return table
-
-    def arrange(self,wide):
-        if self.wide==wide:
-            return
-        self.wide=wide
-        self.columns.removeWidget(self.revisions)
-        self.columns.removeWidget(self.coursework)
-        self.columns.addWidget(self.revisions,0,0)
-        self.columns.addWidget(self.coursework,0 if wide else 1,1 if wide else 0)
-        self.columns.setColumnStretch(0,3)
-        self.columns.setColumnStretch(1,2 if wide else 0)
-
-    def resizeEvent(self,event):
-        super().resizeEvent(event)
-        self.arrange(event.size().width()>=820)
+        self.suggestion_panel, suggestions = panel()
+        suggestion_header = QHBoxLayout()
+        suggestion_header.addWidget(label("Suggested from your syllabus", "SectionTitle"), 1)
+        self.suggest_button = button("Add to Today", self.add_selected)
+        suggestion_header.addWidget(self.suggest_button)
+        suggestions.addLayout(suggestion_header)
+        self.suggestions = prepare_table(QTreeWidget(), ["Topic", "Subject and unit"], [250], minimum=92)
+        self.suggestions.setMaximumHeight(120)
+        self.suggestions.setAccessibleName("Suggested unfinished topics")
+        self.suggestions.itemActivated.connect(lambda *_: self.add_selected())
+        suggestions.addWidget(self.suggestions)
+        self.suggestions.currentItemChanged.connect(
+            lambda item, _: self.suggest_button.setEnabled(item is not None))
+        self.suggest_button.setEnabled(False)
+        layout.addWidget(self.suggestion_panel)
+        self.primary_signal = self.open_workspace
+        self.checklist.hide()
+        self.suggestion_panel.hide()
+        self.update_actions()
 
     def primary_action(self):
-        if self.block:
-            self.start_block.emit(self.block)
-        elif not self.has_period:
-            self.open_workspace.emit()
-        elif not self.has_subjects:
-            self.add_subject.emit()
-        elif not self.has_outline:
-            self.paste_syllabus.emit()
-        else:
-            self.open_plan.emit()
+        self.primary_signal.emit()
 
-    def review(self,item,_column):
-        row=item.data(0,Qt.ItemDataRole.UserRole)
-        if row:
-            self.start_review.emit(row)
+    def selected(self):
+        item = self.tasks.currentItem()
+        return item.data(0, Qt.ItemDataRole.UserRole) if item else None
 
-    def review_selected(self):
-        selected=self.revision_list.currentItem()
-        if selected and selected.data(0,Qt.ItemDataRole.UserRole):
-            self.review(selected,0)
-        else:
-            for index in range(self.revision_list.topLevelItemCount()):
-                item=self.revision_list.topLevelItem(index)
-                if item.data(0,Qt.ItemDataRole.UserRole):
-                    self.review(item,0)
-                    return
+    def update_actions(self, *_):
+        row = self.selected()
+        self.task_actions.setEnabled(bool(row))
+        self.cover_button.setVisible(bool(row and row["can_cover"]))
+        if row and row["can_cover"]:
+            self.cover_button.setText("Mark topic covered" if row["done"] else "Complete & mark topic covered")
 
-    def mark_task(self,item,column):
-        key=item.data(0,Qt.ItemDataRole.UserRole)
-        if column==0 and key is not None and item.checkState(0)==Qt.CheckState.Checked:
-            self.complete_task.emit(key)
+    def open_selected(self):
+        if row := self.selected():
+            self.edit_task.emit(row)
 
-    def reset_task(self,key):
-        for index in range(self.due_coursework.topLevelItemCount()):
-            item=self.due_coursework.topLevelItem(index)
-            if item.data(0,Qt.ItemDataRole.UserRole)==key:
-                item.setCheckState(0,Qt.CheckState.Unchecked)
-                break
+    def remove_selected(self):
+        row = self.selected()
+        if row and QMessageBox.question(self, "Delete task?",
+                f"Remove “{row['title']}” from the checklist? Syllabus coverage is kept.") == QMessageBox.StandardButton.Yes:
+            self.delete_task.emit(row["id"])
 
-    def refresh(self,workspace,revisions,block,coursework,coverage=(0,0)):
-        self.block=block
-        records,active=workspace
-        period=next((item for item in records["semester"] if item.id==active),None)
-        self.has_period=period is not None
-        count=sum(subject.parent==active and not subject.archived for subject in records["subject"])
-        self.has_subjects=count>0
-        covered,total=coverage
-        self.has_outline=total>0
-        if period:
-            progress=f"  ·  {covered} of {total} topics covered" if total else ""
-            self.summary.setText(f"{period.name}  ·  {count} active subject{'s' if count!=1 else ''}{progress}")
-        else:
-            self.summary.setText("Set up a teaching period to bring your classes and study plans together.")
-        if block:
-            self.hero_label.setText("NEXT STUDY SESSION")
-            self.hero_title.setText(block["title"] or block["subject_name"])
-            length=(block["end_utc"]-block["start_utc"])//60
-            self.hero_detail.setText(f"{block['subject_name']}  ·  {stamp(block['start_utc'])}  ·  {length} min")
-            self.primary.setText("Start study")
-        elif period and not self.has_subjects:
-            self.hero_label.setText("NEXT STEP")
-            self.hero_title.setText("Add your first subject")
-            self.hero_detail.setText("Each subject gets a syllabus and its own PDF folder.")
-            self.primary.setText("Add subject")
-        elif period and not self.has_outline:
-            self.hero_label.setText("NEXT STEP")
-            self.hero_title.setText("Paste your syllabus")
-            self.hero_detail.setText("Start with one unit and its topics.")
-            self.primary.setText("Paste syllabus unit")
-        elif period:
-            self.hero_label.setText("STUDY PLAN")
-            self.hero_title.setText("Set up your next study block")
-            self.hero_detail.setText("Add study hours and build a plan around your subjects and exams.")
-            self.primary.setText("Open study plan")
-        else:
-            self.hero_label.setText("GET STARTED")
-            self.hero_title.setText("Create your academic workspace")
-            self.hero_detail.setText("Create a workspace for the year, then add subjects and paste their syllabi.")
-            self.primary.setText("Set up workspace")
-        self.add_task_button.setEnabled(bool(period))
-        today=datetime.now(calendar_zone()).date().isoformat()
-        self.due_coursework.clear()
-        for row in coursework:
-            item=QTreeWidgetItem([f"{row['title']} · {row['subject_name']}",
-                                  "Today" if row["due_date"]==today else deadline_label(row)])
-            item.setData(0,Qt.ItemDataRole.UserRole,row["id"])
-            item.setCheckState(0,Qt.CheckState.Unchecked)
-            self.due_coursework.addTopLevelItem(item)
-        if not coursework:
-            self.due_coursework.addTopLevelItem(QTreeWidgetItem(["No open to-dos"]))
-        self.revision_list.clear()
-        self.review_button.setEnabled(False)
-        for row,reasons in revisions:
-            due=row["due_date"]
-            label="Overdue" if due<today else "Today" if due==today else due
-            item=QTreeWidgetItem([f"{row['title']} · {row['name']}",label,
-                                  " · ".join([row["reason"],*reasons])])
-            if due<=today:
-                item.setData(0,Qt.ItemDataRole.UserRole,row)
-                item.setToolTip(0,"Activate to start a review session")
-                self.review_button.setEnabled(True)
-            self.revision_list.addTopLevelItem(item)
-        if not revisions:
-            self.revision_list.addTopLevelItem(QTreeWidgetItem(["No reviews scheduled"]))
+    def complete_and_cover(self):
+        if row := self.selected():
+            self.task_state.emit(row["id"], True, True)
+
+    def mark_task(self, item, column):
+        row = item.data(0, Qt.ItemDataRole.UserRole)
+        if row and column == 0:
+            self.task_state.emit(row["id"], item.checkState(0) == Qt.CheckState.Checked, False)
+
+    def add_selected(self):
+        if item := self.suggestions.currentItem():
+            self.add_suggestion.emit(item.data(0, Qt.ItemDataRole.UserRole))
+
+    def refresh(self, workspace, daily, coverage):
+        records, active = workspace
+        rows, suggestions = daily
+        subjects = [subject for subject in records["subject"] if subject.parent == active and not subject.archived]
+        name = next((record.name for record in records["semester"] if record.id == active), "")
+        count, total = coverage
+        self.summary.setText(name or "Start with an academic year")
+        self.coverage.setText(
+            f"{count} of {total} topics covered · {round(count * 100 / total)}%" if total else
+            "Add a syllabus to track coverage." if subjects else
+            "Create a workspace for your subjects, tasks, and PDFs." if active is None else
+            "Add your first subject to get started."
+        )
+        self.meter.setVisible(bool(total))
+        self.meter.setRange(0, max(1, total))
+        self.meter.setValue(count)
+        self.workspace_actions[0].setEnabled(active is not None)
+        options = (("Create workspace", self.open_workspace) if active is None else
+                   ("Add your first subject", self.add_subject) if not subjects else
+                   ("Add syllabus", self.paste_syllabus) if not total else ("New task", self.add_task))
+        self.primary.setText(options[0])
+        self.primary_signal = options[1]
+        self.checklist.setVisible(active is not None)
+        self.suggestion_panel.setVisible(bool(suggestions))
+        selected = self.selected()
+        self.tasks.blockSignals(True)
+        expanded = {name: item.isExpanded() for name, item in getattr(self, "groups", {}).items()}
+        self.tasks.clear()
+        self.groups = {}
+        today = local_day().isoformat()
+        done = sum(row["done"] for row in rows)
+        upcoming = sum(not row["done"] and row["due_date"] > today for row in rows)
+        self.task_hint.setText("Today and unfinished overdue tasks" if len(rows) > done + upcoming
+                               else "No open tasks for today.")
+        groups = {"Upcoming": upcoming, "Completed": done}
+        for row in rows:
+            group = "Completed" if row["done"] else "Upcoming" if row["due_date"] > today else None
+            if group and group not in self.groups:
+                section = QTreeWidgetItem([f"{group} ({groups[group]})"])
+                self.tasks.addTopLevelItem(section)
+                section.setExpanded(expanded.get(group, False))
+                self.groups[group] = section
+            due = "Today" if row["due_date"] == today else row["due_date"]
+            item = QTreeWidgetItem([row["title"], due, row["subject_name"] or ""])
+            item.setData(0, Qt.ItemDataRole.UserRole, row)
+            item.setCheckState(0, Qt.CheckState.Checked if row["done"] else Qt.CheckState.Unchecked)
+            if row["topic_name"]:
+                item.setToolTip(0, f"Syllabus topic: {row['topic_name']}")
+            if group:
+                self.groups[group].addChild(item)
+            else:
+                self.tasks.addTopLevelItem(item)
+            if selected and row["id"] == selected["id"]:
+                if group:
+                    self.groups[group].setExpanded(True)
+                self.tasks.setCurrentItem(item)
+        self.tasks.blockSignals(False)
+        self.update_actions()
+        self.suggestions.clear()
+        for row in suggestions:
+            item = QTreeWidgetItem([row["title"], f"{row['subject_name']} · {row['unit_title']}"])
+            item.setData(0, Qt.ItemDataRole.UserRole, row["id"])
+            self.suggestions.addTopLevelItem(item)
+        if suggestions:
+            self.suggestions.setCurrentItem(self.suggestions.topLevelItem(0))

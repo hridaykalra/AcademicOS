@@ -1,0 +1,104 @@
+from contextlib import closing
+from datetime import date
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+from academicos.application.materials import (
+    add_pdfs, material_target, read_materials, read_pdf_folders, remove_pdf_folder, save_pdf_folder,
+)
+from academicos.application.syllabus import (
+    accept_outline, edit_node, read_syllabus, subject_coverages, workspace_coverage,
+)
+from academicos.application.tasks import add_topic_task, change_task_state, delete_task, read_tasks, save_task
+from academicos.application.workspace import Record, Workspace, create_workspace, save_record
+from academicos.storage.database import MIGRATIONS, connect, initialize
+
+from test_documents import write_pdf
+
+
+class DailyWorkspaceTests(unittest.TestCase):
+    def setUp(self):
+        self.directory = TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.profile = Path(self.directory.name)
+        self.database = self.profile / "academic.sqlite3"
+        self.write = Workspace(self.database).write
+
+    def workspace(self, name):
+        return self.write(create_workspace, name, "2026-01-01", "2027-01-01")
+
+    def subject(self, workspace, name, syllabus):
+        key = self.write(save_record, "subject", Record(0, name, workspace, False))
+        self.write(accept_outline, key, syllabus, name)
+        return key, read_syllabus(self.database, key)[3]
+
+    def test_coverage_counts_topics_and_remains_independent_of_task_state(self):
+        initialize(self.database)
+        first = self.workspace("First")
+        subject, topics = self.subject(first, "Math", "Limits\n  Sequences\n  Series\n  Continuity")
+        self.subject(first, "Physics", "Waves\n  Diffraction")
+        second = self.workspace("Second")
+        other, _ = self.subject(second, "Chemistry", "Matter\n  States of matter")
+        day = date(2026, 5, 7)
+        topic = topics[0][0]
+        self.assertEqual(len(read_tasks(self.database, first, day)[1]), 3)
+        key = self.write(add_topic_task, first, topic, day.isoformat())
+        self.assertEqual(self.write(add_topic_task, first, topic, day.isoformat()), key)
+        self.assertNotIn(topic, [row["id"] for row in read_tasks(self.database, first, day)[1]])
+        self.assertEqual(len(read_tasks(self.database, second, day)[0]), 0)
+        with self.assertRaises(ValueError):
+            self.write(save_task, second, None, "Wrong year", day.isoformat(), other, topic)
+        self.write(change_task_state, first, key, True)
+        self.assertEqual(workspace_coverage(self.database, first), (0, 4))
+        self.write(change_task_state, first, key, True, True)
+        duplicate = self.write(save_task, first, None, "Practice again", day.isoformat(), subject, topic)
+        self.write(change_task_state, first, duplicate, True, True)
+        self.write(change_task_state, first, key, False)
+        self.write(delete_task, first, duplicate)
+        self.write(edit_node, subject, "unit", topics[0][1], "Calculus")
+        self.write(edit_node, subject, "topic", topic, "Intro to sequences")
+        self.assertEqual(workspace_coverage(self.database, first), (1, 4))
+        self.assertEqual(workspace_coverage(self.database, second), (0, 1))
+        self.assertEqual(subject_coverages(self.database, first)[0], (subject, "Math", 3, 1))
+
+    def test_pdf_folder_rejects_wrong_subject_and_invalid_batch(self):
+        initialize(self.database)
+        first = self.workspace("First")
+        subject, _ = self.subject(first, "Math", "Limits\n  Sequences")
+        second = self.workspace("Second")
+        other, _ = self.subject(second, "History", "Period 1\n  Sources")
+        folder = self.write(save_pdf_folder, subject, "Notes")
+        pdf = self.profile / "notes.pdf"
+        write_pdf(pdf, b"BT /F1 12 Tf 30 700 Td (Notes) Tj ET")
+        bad = self.profile / "bad.pdf"
+        bad.write_text("This is not a PDF.")
+        with self.assertRaisesRegex(ValueError, "readable PDF"):
+            self.write(add_pdfs, self.profile, subject, [pdf, bad], folder)
+        self.assertEqual(read_materials(self.database, subject)[-1], [])
+        with self.assertRaisesRegex(ValueError, "folder"):
+            self.write(add_pdfs, self.profile, other, [pdf], folder)
+        self.write(add_pdfs, self.profile, subject, [pdf], folder)
+        self.write(add_pdfs, self.profile, other, [pdf])
+        with self.assertRaises(ValueError):
+            self.write(remove_pdf_folder, other, folder)
+        self.write(remove_pdf_folder, subject, folder)
+        self.assertEqual(read_pdf_folders(self.database, subject), [])
+        self.assertEqual(read_materials(self.database, subject)[-1], [])
+        self.assertTrue(material_target(self.profile, read_materials(self.database, other)[-1][0]).is_file())
+        self.assertTrue(pdf.is_file())
+
+    def test_upgrade_copies_existing_coursework_into_checklist(self):
+        from academicos.application.coursework import save_coursework
+
+        initialize(self.database, migrations=MIGRATIONS[:10])
+        workspace = self.workspace("Existing year")
+        subject, _ = self.subject(workspace, "History", "Period 1\n  Sources")
+        self.write(save_coursework, None, subject, "assignment", "Archive review", "2026-05-06",
+                   None, "open", "Notes preserved", None)
+        initialize(self.database)
+        tasks, _ = read_tasks(self.database, workspace, date(2026, 5, 7))
+        self.assertEqual([(row["title"], row["done"], row["subject"]) for row in tasks],
+                         [("Archive review", 0, subject)])
+        with closing(connect(self.database)) as db:
+            self.assertEqual(db.execute("SELECT detail FROM coursework").fetchone()[0], "Notes preserved")

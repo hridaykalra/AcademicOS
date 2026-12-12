@@ -6,17 +6,18 @@ import sys
 from pathlib import Path
 from uuid import uuid4
 
-from PySide6.QtCore import QProcess, QTimer, Qt, Signal
+from PySide6.QtCore import QProcess, QSize, QTimer, Qt, Signal
 from PySide6.QtWidgets import (
     QInputDialog, QMessageBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QHBoxLayout, QLabel,
-    QLineEdit, QPlainTextEdit, QProgressBar, QPushButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
+    QLineEdit, QListWidget, QListWidgetItem, QPlainTextEdit, QProgressBar, QPushButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
 from ..application.syllabus import (
     accept_outline, add_child, archive_node, edit_node, move_node, save_note, set_coverage,
 )
 from ..application.revisions import request_review
-from ..domain.outline import parse_outline
+from ..application.workspace import archive_record, rename_subject
+from ..domain.outline import draft_pasted_syllabus, parse_outline
 
 
 from .panels import ResponsiveSplit, actions_menu, button, label, panel, prepare_table
@@ -193,37 +194,60 @@ class OutlineDialog(QDialog):
         self.save.setEnabled(True)
 
 
-class PasteUnitDialog(QDialog):
-    def __init__(self,parent):
+class PasteSyllabusDialog(QDialog):
+    def __init__(self, parent):
         super().__init__(parent)
-        self.setWindowTitle("Paste a syllabus unit")
-        self.resize(560,400)
-        layout=QVBoxLayout(self)
-        layout.addWidget(label("Unit title", "SectionTitle"))
-        self.title=QLineEdit()
-        self.title.setAccessibleName("Unit title")
-        self.title.setPlaceholderText("For example, Unit 1 — Wave optics")
-        layout.addWidget(self.title)
-        layout.addWidget(label("Topics", "SectionTitle"))
-        layout.addWidget(label("Paste one topic per line. Semicolons can also separate topics."))
-        self.topics=QPlainTextEdit()
-        self.topics.setAccessibleName("Syllabus topics")
-        layout.addWidget(self.topics,1)
-        self.error=label()
+        self.setWindowTitle("Paste syllabus")
+        self.resize(650, 570)
+        layout = QVBoxLayout(self)
+        self.original = QPlainTextEdit()
+        self.original.setAccessibleName("Original syllabus text")
+        self.original.setPlaceholderText("UNIT I: Introduction\nOperating system basics\nSystem calls\n\nUNIT II: Processes\nCPU scheduling")
+        self.original.textChanged.connect(self.invalidate_preview)
+        layout.addWidget(self.original)
+        layout.addWidget(button("Review paste", self.review))
+        self.instructions = label("Edit the preview before saving. Start units at the left edge. "
+                                  "Indent each topic by two spaces. Put each topic on its own line.")
+        layout.addWidget(self.instructions)
+        self.draft = QPlainTextEdit()
+        self.draft.setAccessibleName("Editable syllabus preview")
+        self.draft.setEnabled(False)
+        layout.addWidget(self.draft)
+        self.error = label()
         layout.addWidget(self.error)
-        buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Save|QDialogButtonBox.StandardButton.Cancel)
-        buttons.button(QDialogButtonBox.StandardButton.Save).setText("Add unit")
-        buttons.accepted.connect(self.accept)
-        buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
+        self.controls = QDialogButtonBox(QDialogButtonBox.StandardButton.Save |
+                                         QDialogButtonBox.StandardButton.Cancel)
+        self.save_button = self.controls.button(QDialogButtonBox.StandardButton.Save)
+        self.save_button.setEnabled(False)
+        self.controls.accepted.connect(self.save)
+        self.controls.rejected.connect(self.reject)
+        layout.addWidget(self.controls)
 
-    def outline(self):
-        name=self.title.text().strip()
-        topics=[line.strip() for line in self.topics.toPlainText().replace(";","\n").splitlines()
-                if line.strip()]
-        if not name or not topics:
-            raise ValueError("Enter the unit title and paste at least one topic.")
-        return "\n".join([name,*("  "+topic for topic in topics)])
+    def invalidate_preview(self):
+        self.save_button.setEnabled(False)
+        self.error.setText("Review the updated paste before saving." if self.draft.isEnabled() else "")
+
+    def review(self):
+        try:
+            draft = draft_pasted_syllabus(self.original.toPlainText())
+            if not draft:
+                raise ValueError("Paste your syllabus first.")
+        except ValueError as error:
+            self.error.setText(str(error))
+            return
+        self.draft.setPlainText(draft)
+        self.draft.setEnabled(True)
+        self.save_button.setEnabled(True)
+        self.error.clear()
+        self.draft.setFocus()
+
+    def save(self):
+        try:
+            parse_outline(self.draft.toPlainText())
+        except ValueError as error:
+            self.error.setText(str(error))
+            return
+        self.accept()
 
 
 class SyllabusPage(QWidget):
@@ -231,21 +255,42 @@ class SyllabusPage(QWidget):
     write_requested = Signal(object, object, object)
     history_requested = Signal(int)
     note_requested = Signal(int)
+    topic_requested = Signal(int)
+    pdf_requested = Signal(int)
+    originals_requested = Signal(int)
+    subject_requested = Signal()
 
     def __init__(self):
         super().__init__()
         layout = QVBoxLayout(self)
+        shelf, shelf_layout = panel("Subjects")
+        self.cards = QListWidget()
+        self.cards.setObjectName("SubjectCards")
+        self.cards.setAccessibleName("Subjects and syllabus coverage")
+        self.cards.currentItemChanged.connect(self.choose_subject)
+        shelf_layout.addWidget(self.cards)
+        self.first_subject = button("Add your first subject", self.subject_requested.emit, primary=True)
+        shelf_layout.addWidget(self.first_subject, 0, Qt.AlignmentFlag.AlignLeft)
+        layout.addWidget(shelf)
         controls = QHBoxLayout()
         self.subject = QComboBox()
+        self.subject.hide()
         self.subject.setAccessibleName("Syllabus subject")
         self.subject.currentIndexChanged.connect(
             lambda _: self.subject_changed.emit(self.subject.currentData())
         )
-        controls.addWidget(self.subject, 1)
-        self.paste_button = button("&Paste syllabus unit", self.open_paste, primary=True)
+        self.subject_title = label("", "SectionTitle")
+        controls.addWidget(self.subject_title, 1)
+        self.paste_button = button("&Paste syllabus", self.open_paste, primary=True)
         self.import_button = button("Import outline", self.open_import)
+        self.subject_tools, self.subject_actions = actions_menu(self, (
+            ("Add unit", self.add_unit),
+            ("View original paste", self.open_originals),
+            ("Rename subject", self.rename_subject),
+            ("Remove subject", self.remove_subject),
+        ), "Subject actions")
         controls.addWidget(self.paste_button)
-        controls.addWidget(self.import_button)
+        controls.addWidget(self.subject_tools)
         layout.addLayout(controls)
 
         summary, summary_layout = panel()
@@ -259,39 +304,108 @@ class SyllabusPage(QWidget):
         summary_layout.addWidget(self.meter)
         layout.addWidget(summary)
 
-        outline, outline_layout = panel("Outline")
-        self.tree = prepare_table(QTreeWidget(), ["Unit or topic", "Coverage"], [124], hierarchy=True)
+        outline, outline_layout = panel("Syllabus")
+        self.tree = prepare_table(QTreeWidget(), ["Unit or topic", "Covered / progress", "Progress bar"], [145, 100], hierarchy=True)
         self.tree.setAccessibleName("Syllabus hierarchy")
         self.tree.currentItemChanged.connect(self.sync_actions)
+        self.tree.itemChanged.connect(self.toggle_covered)
         outline_layout.addWidget(self.tree, 1)
 
         details, detail_layout = panel("Selected entry")
         self.selection_title = label("Select a topic", "DetailTitle")
-        self.selection_hint = label("Choose a topic to record coverage or request a review.")
+        self.selection_hint = label("Select a topic to add it to Today.")
         detail_layout.addWidget(self.selection_title)
         detail_layout.addWidget(self.selection_hint)
         self.coverage = QComboBox()
         self.coverage.setAccessibleName("Topic coverage")
         for key, title in COVERAGE.items():
             self.coverage.addItem(title, key)
-        detail_layout.addWidget(self.coverage)
+        self.coverage.hide()
         self.change = button("&Save coverage", self.record, primary=True)
         self.coverage.currentIndexChanged.connect(self.update_coverage_button)
         self.review = button("Request &review", self.request_review)
         self.history = button("View topic &history", self.open_history)
         self.more, self.editing = actions_menu(self, (
             ("Rename entry", self.rename_node),
-            ("Add sub-entry", self.add_node),
+            ("Add topic", self.add_node),
             ("Move up", lambda: self.move(-1)),
             ("Move down", lambda: self.move(1)),
-            ("Archive entry", self.archive),
-            ("Edit topic note", self.open_note),
-        ))
-        for control in (self.change, self.review, self.history, self.more):
-            detail_layout.addWidget(control)
+            ("Remove entry", self.archive),
+        ), "Entry actions")
+        for control in (self.change, self.review, self.history, self.import_button):
+            control.setParent(self)
+            control.hide()
+        self.add_today = button("Add to Today", lambda: self.topic_requested.emit(self.selected()[0]))
+        detail_layout.addWidget(self.add_today)
+        detail_layout.addWidget(self.more)
+        detail_layout.addWidget(label("PDFs", "SectionTitle"))
+        self.pdf_button = button("Open subject PDFs", lambda: self.pdf_requested.emit(self.subject.currentData()))
+        detail_layout.addWidget(self.pdf_button)
         detail_layout.addStretch()
-        layout.addWidget(ResponsiveSplit(outline, details), 1)
+        self.detail = ResponsiveSplit(outline, details)
+        layout.addWidget(self.detail, 1)
+        self.summary = summary
         self.sync_actions()
+
+    @staticmethod
+    def progress_bar(covered, total, name):
+        meter = QProgressBar()
+        meter.setAccessibleName(name)
+        meter.setRange(0, total)
+        meter.setValue(covered)
+        meter.setTextVisible(False)
+        meter.setMaximumHeight(6)
+        return meter
+
+    def choose_subject(self, item, _):
+        if item:
+            self.subject.setCurrentIndex(self.subject.findData(item.data(Qt.ItemDataRole.UserRole)))
+
+    def add_unit(self):
+        title, ok = QInputDialog.getText(self, "Add unit", "Unit name")
+        if ok and title.strip():
+            self.write_requested.emit(accept_outline, (self.subject.currentData(), title.strip(), uuid4().hex), None)
+
+    def rename_subject(self):
+        title, ok = QInputDialog.getText(self, "Rename subject", "Subject name", text=self.subject.currentText())
+        if ok:
+            self.write_requested.emit(rename_subject, (self.subject.currentData(), title), None)
+
+    def remove_subject(self):
+        if QMessageBox.question(self, "Remove subject?",
+                "This hides the subject, its syllabus and PDFs from this workspace. "
+                "Existing tasks and stored files are kept.") == QMessageBox.StandardButton.Yes:
+            self.write_requested.emit(archive_record, ("subject", self.subject.currentData(), True), None)
+
+    def open_originals(self):
+        self.originals_requested.emit(self.subject.currentData())
+
+    def show_originals(self, pastes):
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Original syllabus paste")
+        dialog.resize(620, 430)
+        layout = QVBoxLayout(dialog)
+        versions = QComboBox()
+        versions.setAccessibleName("Original syllabus versions")
+        for index in range(len(pastes)):
+            versions.addItem("Most recent paste" if index == 0 else f"Earlier paste {index}")
+        document = QPlainTextEdit(pastes[0] if pastes else "No original paste has been saved.")
+        document.setAccessibleName("Original syllabus")
+        document.setReadOnly(True)
+        versions.currentIndexChanged.connect(lambda index: document.setPlainText(pastes[index]))
+        layout.addWidget(versions)
+        layout.addWidget(document)
+        close = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        close.rejected.connect(dialog.reject)
+        layout.addWidget(close)
+        dialog.finished.connect(dialog.deleteLater)
+        dialog.open()
+
+    def toggle_covered(self, item, column):
+        entry = item.data(0, Qt.ItemDataRole.UserRole)
+        if column == 1 and entry and entry[2]:
+            state = "covered" if item.checkState(1) == Qt.CheckState.Checked else "pending"
+            self.write_requested.emit(set_coverage, (entry[0], state, uuid4().hex), None)
 
     def node(self):
         item = self.tree.currentItem()
@@ -338,22 +452,55 @@ class SyllabusPage(QWidget):
         if ok:
             self.write_requested.emit(save_note, (self.subject.currentData(), topic, text), None)
 
-    def refresh(self, data):
+    def refresh(self, data, coverages=()):
         subjects, selection, units, topics = data
-        previous = self.node()
+        same_subject = selection == self.subject.currentData()
+        previous = self.node() if same_subject else None
+        expanded = {self.tree.topLevelItem(i).data(0, Qt.ItemDataRole.UserRole + 1)
+                    for i in range(self.tree.topLevelItemCount()) if self.tree.topLevelItem(i).isExpanded()}
+        previous_units = {self.tree.topLevelItem(i).data(0, Qt.ItemDataRole.UserRole + 1)
+                          for i in range(self.tree.topLevelItemCount())}
         self.subject.blockSignals(True)
         self.subject.clear()
         for key, name, semester in subjects:
-            self.subject.addItem(f"{name} · {semester}", key)
+            self.subject.addItem(name, key)
         self.subject.setCurrentIndex(self.subject.findData(selection))
         self.subject.blockSignals(False)
         self.import_button.setEnabled(self.subject.currentIndex() >= 0)
         self.paste_button.setEnabled(self.subject.currentIndex() >= 0)
+        self.cards.blockSignals(True)
+        self.cards.clear()
+        for key, name, total, covered in coverages:
+            caption = f"{covered} of {total} topics covered · {round(covered * 100 / total)}%" if total else "Add syllabus"
+            item = QListWidgetItem()
+            item.setData(Qt.ItemDataRole.UserRole, key)
+            item.setData(Qt.ItemDataRole.AccessibleTextRole, f"{name}: {caption}")
+            item.setSizeHint(QSize(0, 47))
+            card = QWidget()
+            card_layout = QVBoxLayout(card)
+            card_layout.setContentsMargins(9, 3, 9, 3)
+            card_layout.setSpacing(2)
+            card_layout.addWidget(label(f"{name}  ·  {caption}", "SectionTitle"))
+            if total:
+                card_layout.addWidget(self.progress_bar(covered, total, f"{name} syllabus coverage"))
+            self.cards.addItem(item)
+            self.cards.setItemWidget(item, card)
+            if key == selection:
+                self.cards.setCurrentItem(item)
+        self.cards.blockSignals(False)
+        self.cards.setFixedHeight(min(3, len(subjects)) * 47 + 4)
+        self.cards.setVisible(bool(subjects))
+        self.first_subject.setVisible(not subjects)
+        self.subject_title.setText(self.subject.currentText())
+        for control in (self.summary, self.detail, self.paste_button, self.subject_tools):
+            control.setVisible(selection is not None)
+        self.tree.blockSignals(True)
         self.tree.clear()
         unit_items = {}
         topic_items = {}
         containers = {parent for _, _, parent, _, _ in topics if parent is not None}
         covered = total = 0
+        unit_counts = {key: [0, 0] for key, _ in units}
         for key, title in units:
             item = QTreeWidgetItem([title])
             self.tree.addTopLevelItem(item)
@@ -367,9 +514,19 @@ class SyllabusPage(QWidget):
             (topic_items[parent] if parent is not None else unit_items[unit]).addChild(item)
             topic_items[key] = item
             if leaf:
+                item.setCheckState(1, Qt.CheckState.Checked if coverage == "covered" else Qt.CheckState.Unchecked)
                 total += 1
                 covered += coverage == "covered"
-        self.tree.expandAll()
+                unit_counts[unit][0] += coverage == "covered"
+                unit_counts[unit][1] += 1
+        for key, item in unit_items.items():
+            done, count = unit_counts[key]
+            item.setText(1, f"{done}/{count} · {round(done * 100 / count)}%" if count else "No topics")
+            if count:
+                self.tree.setItemWidget(item, 2, self.progress_bar(done, count, f"{item.text(0)} coverage"))
+            node = ("unit", key)
+            item.setExpanded(not same_subject or node not in previous_units or node in expanded)
+        self.tree.blockSignals(False)
         if previous:
             items = unit_items if previous[0] == "unit" else topic_items
             if previous[1] in items:
@@ -377,8 +534,8 @@ class SyllabusPage(QWidget):
         if self.subject.currentIndex() < 0:
             self.progress.setText("Add a subject in Workspace to start its syllabus.")
         else:
-            self.progress.setText(f"{covered} of {total} topics covered" if total else
-                                  "No topics yet. Add an outline to get started.")
+            self.progress.setText(f"{covered} of {total} topics covered · {round(covered * 100 / total)}%" if total else
+                                  "Add syllabus")
         self.meter.setVisible(bool(total))
         self.meter.setRange(0,max(1,total))
         self.meter.setValue(covered)
@@ -396,17 +553,18 @@ class SyllabusPage(QWidget):
         item = self.tree.currentItem()
         if item and topic and item.parent().data(0, Qt.ItemDataRole.UserRole) is not None:
             self.editing[1].setEnabled(False)
-        self.editing[-1].setEnabled(topic is not None)
+        self.editing[1].setEnabled(bool(node and node[0] == "unit"))
         self.more.setEnabled(node is not None)
         self.history.setEnabled(topic is not None)
         leaf = bool(topic and topic[2])
         for control in (self.change, self.coverage, self.review):
             control.setEnabled(leaf)
         self.selection_title.setText(item.text(0) if item else "Select a topic")
+        self.add_today.setEnabled(leaf)
         self.selection_hint.setText(
-            "Record coverage or add this topic to your review queue." if leaf else
-            "Coverage is tracked on topics without subtopics." if item else
-            "Choose a topic to record coverage or request a review."
+            "Use the Covered checkbox in the syllabus." if leaf else
+            "Use Entry actions to add or edit topics." if item else
+            "Choose a topic to add it to Today."
         )
         if topic:
             self.coverage.setCurrentIndex(self.coverage.findData(topic[1]))
@@ -450,22 +608,18 @@ class SyllabusPage(QWidget):
         subject=self.subject.currentData()
         if subject is None:
             return
-        dialog=PasteUnitDialog(self)
-        key=uuid4().hex
+        dialog = PasteSyllabusDialog(self)
+        key = uuid4().hex
         def accepted():
-            try:
-                draft=dialog.outline()
-            except ValueError as error:
-                dialog.error.setText(str(error))
-                dialog.open()
-                return
-            def saved(_,error):
+            def saved(_, error):
                 if error:
                     dialog.error.setText(error)
                     dialog.open()
                 else:
                     dialog.deleteLater()
-            self.write_requested.emit(accept_outline,(subject,draft,key),saved)
+            self.write_requested.emit(accept_outline,
+                                      (subject, dialog.draft.toPlainText(), key, dialog.original.toPlainText()),
+                                      saved)
         dialog.accepted.connect(accepted)
         dialog.rejected.connect(dialog.deleteLater)
         dialog.open()

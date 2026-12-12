@@ -54,12 +54,9 @@ class Navigation(QWidget):
         super().__init__(parent)
         self.setAccessibleName("AcademicOS navigation")
         self.entries=[]
-        self.sections=[]
         self.extra_items=[]
-        self.extras=False
         self.by_widget={}
         self.compact=False
-        self.group=None
         self.stack=QStackedWidget()
         outer=QHBoxLayout(self)
         outer.setContentsMargins(0,0,0,0)
@@ -83,16 +80,6 @@ class Navigation(QWidget):
         brand.addWidget(self.brand,1)
         rail.addLayout(brand)
 
-        self.add_control=QPushButton("Add")
-        self.add_control.setObjectName("SidebarAdd")
-        self.add_control.setAccessibleName("Add to AcademicOS")
-        self.add_control.setIcon(nav_icon("add","#245748"))
-        self.add_control.setIconSize(QSize(16,16))
-        self.add_control.setToolTip("Create a workspace, subject, syllabus, PDFs or a to-do")
-        self.add_menu=QMenu(self.add_control)
-        self.add_control.setMenu(self.add_menu)
-        rail.addWidget(self.add_control)
-
         self.list=QListWidget()
         self.list.setObjectName("NavigationList")
         self.list.setAccessibleName("Pages")
@@ -100,63 +87,58 @@ class Navigation(QWidget):
         self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.list.setVerticalScrollMode(QListWidget.ScrollMode.ScrollPerPixel)
         self.list.currentItemChanged.connect(self._navigate)
-        rail.addWidget(self.list,1)
-        self.more=QPushButton("More tools")
-        self.more.setObjectName("Subtle")
-        self.more.setCheckable(True)
-        self.more.setToolTip("Show or hide optional tools")
-        self.more.setAccessibleName("More tools")
-        self.more.toggled.connect(self.toggle_extras)
-        rail.addWidget(self.more)
-
-        self.period_label=QLabel("Active workspace")
+        self.period_label=QLabel("Academic year")
         self.period_label.setObjectName("SidebarLabel")
         rail.addWidget(self.period_label)
         self.period=QComboBox()
-        self.period.setAccessibleName("Active teaching period")
+        self.period.setAccessibleName("Active workspace")
+        self.period.setMinimumContentsLength(1)
+        self.period.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.period.activated.connect(self._select_period)
         rail.addWidget(self.period)
+        rail.addWidget(self.list,1)
         self.set_periods([],None)
         outer.addWidget(self.sidebar)
-        outer.addWidget(self.stack,1)
-        self.stack.currentChanged.connect(self.currentChanged)
 
+        main=QVBoxLayout()
+        main.setContentsMargins(0,0,0,0)
+        main.setSpacing(0)
+        header=QHBoxLayout()
+        header.setContentsMargins(24,18,24,0)
+        self.page_title=QLabel()
+        self.page_title.setObjectName("PageTitle")
+        header.addWidget(self.page_title,1)
+        self.add_control=QPushButton("+ Add")
+        self.add_control.setObjectName("Primary")
+        self.add_menu=QMenu(self.add_control)
+        self.add_control.setMenu(self.add_menu)
+        header.addWidget(self.add_control)
+        main.addLayout(header)
+        main.addWidget(self.stack,1)
+        outer.addLayout(main,1)
+        self.stack.currentChanged.connect(self._page_changed)
+
+    def _page_changed(self,index):
+        self.page_title.setText(self.entries[index][2])
+        self.currentChanged.emit(index)
 
     def add_page(self,widget,title,key,group,description="",*,extra=False):
-        if group!=self.group:
-            heading=QListWidgetItem(group.upper())
-            heading.setFlags(Qt.ItemFlag.NoItemFlags)
-            heading.setSizeHint(QSize(12,26))
-            heading.setData(Qt.ItemDataRole.ForegroundRole,self.palette().placeholderText().color())
-            self.list.addItem(heading)
-            self.sections.append(heading)
-            if extra:
-                self.extra_items.append(heading)
-                heading.setHidden(not self.extras)
-            self.group=group
         item=QListWidgetItem(nav_icon(key,"#799a93"),title)
         item.setData(Qt.ItemDataRole.UserRole,len(self.entries))
+        item.setData(Qt.ItemDataRole.AccessibleTextRole,title)
         item.setToolTip(title)
-        item.setSizeHint(QSize(20,34))
-        self.list.addItem(item)
+        item.setSizeHint(QSize(20,38))
         self.entries.append((widget,item,title))
         if extra:
             self.extra_items.append(item)
-            item.setHidden(not self.extras)
+        else:
+            self.list.addItem(item)
         self.by_widget[widget]=item
 
         canvas=QWidget()
         layout=QVBoxLayout(canvas)
-        layout.setContentsMargins(24,21,24,20)
-        layout.setSpacing(14)
-        if description:
-            heading=QLabel(title)
-            heading.setObjectName("PageTitle")
-            detail=QLabel(description)
-            detail.setObjectName("Muted")
-            detail.setWordWrap(True)
-            layout.addWidget(heading)
-            layout.addWidget(detail)
+        layout.setContentsMargins(24,12,24,20)
+        layout.setSpacing(12)
         layout.addWidget(widget,1)
         scroll=QScrollArea()
         scroll.setObjectName("PageScroll")
@@ -202,35 +184,24 @@ class Navigation(QWidget):
 
     def setCurrentIndex(self,index):
         if 0<=index<len(self.entries):
-            self.list.setCurrentItem(self.entries[index][1])
+            self.setCurrentWidget(self.entries[index][0])
 
     def setCurrentWidget(self,widget):
         item=self.by_widget[widget]
-        if item in self.extra_items and not self.extras:
-            self.more.setChecked(True)
-        self.list.setCurrentItem(item)
+        if item in self.extra_items:
+            self.list.setCurrentRow(-1)
+            self.stack.setCurrentIndex(item.data(Qt.ItemDataRole.UserRole))
+        else:
+            self.list.setCurrentItem(item)
 
     def resizeEvent(self,event):
         super().resizeEvent(event)
-        compact=event.size().width()<860
+        compact=event.size().width()<830
         if compact==self.compact:
             return
         self.compact=compact
-        self.sidebar.setFixedWidth(66 if compact else 218)
+        self.sidebar.setFixedWidth(72 if compact else 218)
         self.brand.setVisible(not compact)
         self.period_label.setVisible(not compact)
-        self.period.setVisible(not compact)
-        self.add_control.setText("" if compact else "Add")
-        self.more.setText("⋯" if compact else "More tools")
-        for header in self.sections:
-            header.setHidden(compact or (header in self.extra_items and not self.extras))
         for _,item,title in self.entries:
             item.setText("" if compact else title)
-            item.setData(Qt.ItemDataRole.AccessibleTextRole,title)
-
-    def toggle_extras(self,visible):
-        self.extras=visible
-        if not visible and self.list.currentItem() in self.extra_items:
-            self.setCurrentIndex(0)
-        for item in self.extra_items:
-            item.setHidden(not visible or (self.compact and item in self.sections))

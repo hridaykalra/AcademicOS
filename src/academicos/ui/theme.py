@@ -63,6 +63,11 @@ def apply_theme(app):
             border-radius: 7px; margin: 4px; padding: 6px; }}
         QListWidget#FolderGrid::item:selected {{ background: {selection}; color: {ink};
             border-color: {accent}; }}
+        QListWidget#SubjectCards {{ background: {panel}; border: none; }}
+        QListWidget#SubjectCards::item {{ background: {control}; border: 1px solid {border};
+            border-radius: 6px; margin: 2px 0; }}
+        QListWidget#SubjectCards::item:selected {{ background: {selection}; border-color: {accent}; }}
+        QListWidget#SubjectCards::item:focus {{ border-color: {accent}; }}
         QListWidget#NavigationList {{ background: {sidebar}; border: none; outline: none; }}
         QListWidget#NavigationList::item {{ color: {mute}; padding-left: 7px;
             margin: 1px 0; border: 1px solid transparent; border-radius: 6px; }}
@@ -76,10 +81,6 @@ def apply_theme(app):
         QPushButton:hover:enabled {{ background: {selection}; border-color: {mute}; }}
         QPushButton:focus {{ border-color: {accent}; }}
         QPushButton:disabled {{ color: {mute}; background: {base}; }}
-        QPushButton#SidebarAdd {{ background: {accent}; color: {on_accent}; border: 1px solid {accent};
-            padding: 6px 5px; font-weight: 700; }}
-        QPushButton#SidebarAdd:hover {{ background: {selection}; color: {ink}; }}
-        QPushButton#SidebarAdd:disabled {{ background: {control}; color: {mute}; border-color: {border}; }}
         QPushButton#Primary {{ background: {accent}; color: {on_accent};
             border: 1px solid {accent}; padding: 9px 16px; font-weight: 700; }}
         QPushButton#Primary:hover:enabled {{ background: {selection}; color: {ink}; }}
@@ -94,6 +95,9 @@ def apply_theme(app):
         QScrollBar::handle:vertical {{ background: {border}; min-height: 28px; border-radius: 4px; }}
         QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}
         QTreeWidget {{ background: {panel}; border: 1px solid {border}; border-radius: 5px; }}
+        QTreeWidget::indicator {{ width: 13px; height: 13px; }}
+        QTreeWidget::indicator:unchecked {{ border: 1px solid {mute}; border-radius: 3px; }}
+        QTreeWidget::indicator:checked {{ background: {accent}; border: 1px solid {accent}; border-radius: 3px; }}
         QTreeWidget::item {{ padding: 4px 3px; }}
         QTreeWidget::item:selected {{ background: {selection}; color: {ink}; }}
         QHeaderView::section {{ background: {control}; color: {mute}; border: none;

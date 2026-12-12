@@ -1,12 +1,10 @@
 # AcademicOS
 
-AcademicOS is an offline academic workspace for university students. Organize subjects and syllabi, plan study around exams, and record focused sessions and revision outcomes with FocusForge.
-
-![AcademicOS Today with a scheduled study block and revision queue from a synthetic profile](docs/images/today.png)
+AcademicOS is an offline academic workspace. Keep each academic year's subjects, syllabus, daily checklist, and PDFs together.
 
 On Omarchy, open Apps with **Super + Alt + Space** and search for **AcademicOS** after installation.
 
-Use **Add** at the top of the sidebar to create a workspace, add a subject, paste a syllabus unit, add PDFs, or create a to-do.
+Use **+ Add** in the page header to create items. Switch academic years using the selector in the sidebar.
 
 ## Install on Omarchy without root
 
@@ -41,14 +39,11 @@ academicos
 
 ## Get started
 
-1. Choose **Add → New workspace** and name the year. AcademicOS activates it for you.
-2. Choose **Add → Subject**. Open that subject to paste a syllabus unit. Give the unit a title, then paste topics on separate lines or separated by semicolons.
-3. Open **PDF folders**, choose a subject, and select **Add PDFs**. You can copy several PDFs at once. They are included in your backups.
-4. Add a **To-do** and tick it off on Today. Today also shows syllabus coverage, due revisions, and your next planned study block.
-5. Open **Study plan**, set your study hours, then build and save a plan. Add exam dates if you want the plan to prioritize deadlines. You can also start a session directly in **FocusForge**.
-6. Use **Backup & data** to export a ZIP or preview a backup before restoring it.
-
-Coursework, Timetable, and Reports are under **More tools**. For advanced setup, open **Detailed academic structure** in Workspace. **Import outline** still supports reviewed text, digital PDFs with Poppler installed, and DOCX.
+1. Choose **Create workspace** and enter your academic year's name.
+2. Add your first subject. Choose **Paste syllabus**, paste all your units, and choose **Review paste**. Correct unit and topic names in the preview before saving.
+3. On **Today**, pick a suggested topic, add one from the syllabus, or create your own task. Use **Complete & mark topic covered** if you also want to update syllabus coverage.
+4. Open **PDFs**, choose a subject, and upload files directly or create a folder first. Uploaded copies are included in backups.
+5. On **Today**, open **Workspace options** to rename the year or open **Backup & data**.
 
 The profile lives in `$XDG_DATA_HOME/academicos` or `~/.local/share/academicos`. The ZIP contains readable academic data. Keep it somewhere private.
 

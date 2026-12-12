@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.0 development build
+
+- Organize the sidebar around Today, Subjects, and PDFs, with the academic-year selector below the app name and **+ Add** in the page header.
+- Paste multiple syllabus units at once, correct the outline before saving, and view the original paste later.
+- Choose from up to three unfinished topics on Today. Mark tasks done independently of topic coverage.
+- Create subject PDF folders and open, download, rename, or delete stored copies.
+
 ## 0.4.0 development build
 
 - Create a workspace year in one step and add subjects directly to it.

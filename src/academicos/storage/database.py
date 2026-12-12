@@ -298,6 +298,33 @@ MIGRATIONS = (
         "CREATE INDEX finished_sessions_by_block ON study_session(plan_block) WHERE state='finished'",
         "CREATE INDEX interruptions_by_session ON interruption(study_session)",
     )),
+    Migration(11, (
+        """CREATE TABLE syllabus_source (
+            id INTEGER PRIMARY KEY, subject INTEGER NOT NULL REFERENCES subject(id),
+            raw_text TEXT NOT NULL, imported_utc INTEGER NOT NULL
+        )""",
+        "CREATE INDEX syllabus_source_by_subject ON syllabus_source(subject,id)",
+        """CREATE TABLE daily_task (
+            id INTEGER PRIMARY KEY, semester INTEGER NOT NULL REFERENCES semester(id),
+            subject INTEGER REFERENCES subject(id), topic INTEGER REFERENCES topic(id),
+            title TEXT NOT NULL CHECK (trim(title) <> ''), due_date TEXT NOT NULL,
+            done INTEGER NOT NULL DEFAULT 0 CHECK (done IN (0,1)),
+            CHECK (topic IS NULL OR subject IS NOT NULL)
+        )""",
+        "CREATE INDEX daily_tasks_by_workspace_date ON daily_task(semester,due_date,done)",
+        "CREATE INDEX daily_tasks_by_topic ON daily_task(topic)",
+        """INSERT INTO daily_task(semester,subject,title,due_date,done)
+           SELECT s.semester,c.subject,c.title,coalesce(c.due_date,date('now','localtime')),
+                  c.status IN ('finished','submitted')
+           FROM coursework c JOIN subject s ON s.id=c.subject WHERE c.archived=0""",
+        """CREATE TABLE pdf_folder (
+            id INTEGER PRIMARY KEY, subject INTEGER NOT NULL REFERENCES subject(id),
+            name TEXT NOT NULL COLLATE NOCASE CHECK (trim(name) <> ''),
+            UNIQUE(subject,name)
+        )""",
+        "ALTER TABLE resource_link ADD COLUMN pdf_folder INTEGER REFERENCES pdf_folder(id)",
+        "CREATE INDEX resource_links_by_folder ON resource_link(pdf_folder)",
+    )),
 )
 
 

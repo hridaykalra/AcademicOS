@@ -2,6 +2,9 @@
 
 from contextlib import closing
 from pathlib import Path
+import os
+from shutil import copyfileobj
+from tempfile import NamedTemporaryFile
 from time import time
 from urllib.parse import urlsplit
 
@@ -123,7 +126,7 @@ def read_materials(database, subject=None, search="", *, include_coursework=Fals
             JOIN unit u ON u.id=t.unit WHERE u.subject=? AND u.archived=0 AND t.archived=0
             AND NOT EXISTS (SELECT 1 FROM topic p WHERE p.id=t.parent_topic AND p.archived=1)
             ORDER BY u.position,t.position,t.id""", (subject,))]
-        rows = [dict(r) for r in db.execute("""SELECT r.*,l.topic,l.coursework,t.title AS topic_title,w.title AS coursework_title,
+        rows = [dict(r) for r in db.execute("""SELECT r.*,l.topic,l.coursework,l.pdf_folder,t.title AS topic_title,w.title AS coursework_title,
             coalesce((SELECT group_concat(g.label,', ') FROM resource_tag rg
                 JOIN tag g ON g.id=rg.tag WHERE rg.resource=r.id),'') AS tags
             FROM resource r JOIN resource_link l ON l.resource=r.id
@@ -141,7 +144,9 @@ def read_materials(database, subject=None, search="", *, include_coursework=Fals
         return subjects,subject,topics,filtered
 
 
-def add_pdfs(db, profile, subject, filenames):
+def add_pdfs(db, profile, subject, filenames, folder=None):
+    if folder is not None:
+        _folder(db, subject, folder)
     paths = [Path(name).expanduser().resolve(strict=True) for name in filenames]
     for path in paths:
         if path.suffix.casefold() != ".pdf" or not path.is_file():
@@ -149,7 +154,82 @@ def add_pdfs(db, profile, subject, filenames):
         with path.open("rb") as file:
             if not file.read(8).startswith(b"%PDF-"):
                 raise ValueError(f"{path.name} is not a readable PDF.")
-    return [
-        save_material(db, profile, None, subject, None, path.stem, "managed", str(path), "")
-        for path in paths
-    ]
+    resources=[]
+    for path in paths:
+        key=save_material(db,profile,None,subject,None,path.stem,"managed",str(path),"")
+        if folder is not None:
+            db.execute("UPDATE resource_link SET pdf_folder=? WHERE resource=? AND subject=?",
+                       (folder,key,subject))
+        resources.append(key)
+    return resources
+
+def _folder(db,subject,key):
+    _verify_subject(db,subject)
+    if not db.execute("SELECT 1 FROM pdf_folder WHERE id=? AND subject=?",(key,subject)).fetchone():
+        raise ValueError("This folder is no longer available in the subject.")
+
+
+def save_pdf_folder(db,subject,name,key=None):
+    _verify_subject(db,subject)
+    name=name.strip()
+    if not name:
+        raise ValueError("Enter a folder name.")
+    if key is None:
+        return db.execute("INSERT INTO pdf_folder(subject,name) VALUES (?,?)",(subject,name)).lastrowid
+    _folder(db,subject,key)
+    db.execute("UPDATE pdf_folder SET name=? WHERE id=?",(name,key))
+    return key
+
+
+def read_pdf_folders(database,subject):
+    with closing(connect(database)) as db:
+        return [tuple(row) for row in db.execute(
+            "SELECT id,name FROM pdf_folder WHERE subject=? ORDER BY name,id",(subject,))]
+
+
+def remove_subject_pdf(db,subject,key,folder=None):
+    _verify_subject(db,subject)
+    db.execute("DELETE FROM resource_link WHERE resource=? AND subject=? AND pdf_folder IS ?",
+               (key,subject,folder))
+    if not db.execute("SELECT 1 FROM resource_link WHERE resource=?",(key,)).fetchone():
+        remove_material(db,key)
+
+
+def remove_pdf_folder(db,subject,key):
+    _folder(db,subject,key)
+    for row in db.execute("SELECT resource FROM resource_link WHERE pdf_folder=?",(key,)).fetchall():
+        remove_subject_pdf(db,subject,row[0],key)
+    db.execute("DELETE FROM pdf_folder WHERE id=?",(key,))
+
+
+def rename_subject_pdf(db,subject,key,title):
+    _verify_subject(db,subject)
+    if not title.strip():
+        raise ValueError("Enter a PDF name.")
+    if not db.execute("SELECT 1 FROM resource_link WHERE resource=? AND subject=?",
+                      (key,subject)).fetchone():
+        raise ValueError("This PDF is no longer available in the subject.")
+    db.execute("UPDATE resource SET title=? WHERE id=?",(title.strip(),key))
+
+
+def download_pdf(profile,row,destination):
+    source=material_target(profile,row)
+    destination=Path(destination)
+    if not isinstance(source,Path) or destination.suffix.casefold()!=".pdf" or destination.is_symlink():
+        raise ValueError("Choose a regular destination with a .pdf extension.")
+    if destination.exists() and source.samefile(destination):
+        raise ValueError("Choose a different destination.")
+    with source.open("rb") as original:
+        if not original.read(8).startswith(b"%PDF-"):
+            raise ValueError("This file is not a readable PDF.")
+        original.seek(0)
+        with NamedTemporaryFile(dir=destination.parent,prefix=".academicos-pdf-",delete=False) as draft:
+            staged=Path(draft.name)
+            try:
+                copyfileobj(original,draft)
+                draft.flush()
+                os.fsync(draft.fileno())
+                draft.close()
+                os.replace(staged,destination)
+            finally:
+                staged.unlink(missing_ok=True)
