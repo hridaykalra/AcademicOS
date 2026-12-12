@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
 from ..application.syllabus import (
     accept_outline, add_child, archive_node, edit_node, move_node, save_note, set_coverage,
 )
+from ..application.revisions import request_review
 from ..domain.outline import parse_outline
 
 
@@ -140,6 +141,9 @@ class SyllabusPage(QWidget):
         self.history = QPushButton("Topic &history")
         self.history.clicked.connect(self.open_history)
         actions.addWidget(self.history)
+        self.review = QPushButton("Request &review")
+        self.review.clicked.connect(self.request_review)
+        actions.addWidget(self.review)
         actions.addStretch()
         layout.addLayout(actions)
         editing = QHBoxLayout()
@@ -259,6 +263,7 @@ class SyllabusPage(QWidget):
         self.history.setEnabled(topic is not None)
         self.change.setEnabled(bool(topic and topic[2]))
         self.coverage.setEnabled(self.change.isEnabled())
+        self.review.setEnabled(self.change.isEnabled())
         if topic:
             self.coverage.setCurrentIndex(self.coverage.findData(topic[1]))
 
@@ -266,6 +271,9 @@ class SyllabusPage(QWidget):
         self.write_requested.emit(set_coverage,
                                   (self.selected()[0], self.coverage.currentData(), uuid4().hex),
                                   None)
+
+    def request_review(self):
+        self.write_requested.emit(request_review, (self.selected()[0], uuid4().hex), None)
 
     def open_history(self):
         self.history_requested.emit(self.selected()[0])

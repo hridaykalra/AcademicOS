@@ -2,8 +2,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
+from academicos.application.revisions import read_revisions
 from academicos.application.study import (
-    Sample, checkpoint, correct_focus, finish, read_study, recover, resume, start,
+    Sample, checkpoint, correct_focus, correct_outcome, finish, read_study, recover, resume, start,
 )
 from academicos.application.syllabus import accept_outline, read_syllabus
 from academicos.application.workspace import Record, Workspace, save_record
@@ -60,3 +61,14 @@ class StudyTests(unittest.TestCase):
         self.assertTrue(self.write(checkpoint, session, Sample(1000, 10), Sample(1600, 11)))
         row = read_study(self.database)[2][0]
         self.assertEqual((row["state"], row["focused"]), ("paused", 0))
+
+    def test_finished_outcome_replays_after_correction(self):
+        session = self.begin()
+        self.write(finish, session, Sample(1000, 10), Sample(1020, 30), "easy", None, None,
+                   "", True, "finished-with-recall")
+        row = read_revisions(self.database)[0][0]
+        self.assertEqual(row["reason"], "Latest recall: Easy")
+        self.write(correct_outcome, session, "again", None, None, "Misclicked", Sample(1025, 35))
+        revised = read_revisions(self.database)[0][0]
+        self.assertEqual(revised["reason"], "Latest recall: Again")
+        self.assertLess(revised["due_date"], row["due_date"])

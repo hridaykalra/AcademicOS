@@ -5,6 +5,7 @@ from dataclasses import dataclass
 import json
 from time import monotonic, time
 
+from .revisions import calendar_zone, rebuild_topic
 from .syllabus import ACTIVE_SUBJECTS, _verify_subject, set_coverage
 from ..storage.database import connect
 
@@ -58,8 +59,9 @@ def start(db, subject, topic, goal, purpose, sample, key):
         raise ValueError("Choose an active leaf from the selected subject.")
     session = db.execute("""INSERT INTO study_session
         (subject,topic,start_utc,state,purpose,goal,last_checkpoint_utc,zone)
-        VALUES (?,?,?,'running',?,?,?,'UTC')""",
-        (subject, topic, sample.wall, purpose, goal.strip(), sample.wall)).lastrowid
+        VALUES (?,?,?,'running',?,?,?,?)""",
+        (subject, topic, sample.wall, purpose, goal.strip(), sample.wall,
+         str(calendar_zone()))).lastrowid
     db.execute("INSERT INTO focus_segment(study_session,start_utc,focused_seconds) VALUES (?,?,0)",
                (session, sample.wall))
     db.execute("INSERT INTO command_receipt VALUES (?,'start_study',?,?)",
@@ -128,9 +130,9 @@ def finish(db, session, before, now, recall, confidence, difficulty, accomplishm
             db.execute("""INSERT INTO outcome(study_session,recall,confidence,experienced_difficulty)
                 VALUES (?,?,?,?)""", (session, recall, confidence, difficulty))
         if covered and row["topic"] is not None:
-            set_coverage(db, row["topic"], "covered", key + ":coverage")
-            db.execute("UPDATE topic_event SET session=? WHERE command_key=?",
-                       (session, key + ":coverage"))
+            set_coverage(db, row["topic"], "covered", key + ":coverage", endpoint, session)
+        elif row["topic"] is not None and recall:
+            rebuild_topic(db, row["topic"])
     db.execute("INSERT INTO command_receipt VALUES (?,'finish_study',?,?)",
                (key, session, endpoint))
     return session
@@ -147,11 +149,12 @@ def read_study(database):
             AND NOT EXISTS (SELECT 1 FROM topic c WHERE c.parent_topic=t.id AND c.archived=0)
             ORDER BY u.position,t.position,t.id""")]
         sessions = [dict(r) for r in db.execute("""SELECT s.*, subject.name AS subject_name,
-            t.title AS topic_title,
+            t.title AS topic_title, o.recall, o.confidence, o.experienced_difficulty,
             coalesce((SELECT sum(focused_seconds) FROM focus_segment f WHERE f.study_session=s.id),0)
                 AS focused
             FROM study_session s JOIN subject ON subject.id=s.subject
-            LEFT JOIN topic t ON t.id=s.topic WHERE s.state <> 'discarded'
+            LEFT JOIN topic t ON t.id=s.topic LEFT JOIN outcome o ON o.study_session=s.id
+            WHERE s.state <> 'discarded'
             ORDER BY s.state IN ('paused','running') DESC, s.start_utc DESC,s.id DESC LIMIT 51""")]
         return subjects, leaves, sessions
 
@@ -179,3 +182,20 @@ def correct_focus(db, session, seconds, reason, sample):
                    [(total, segment["id"]) for total, segment in zip(after, segments)])
     db.execute("""INSERT INTO session_edit(study_session,edited_utc,reason,before_json,after_json)
         VALUES (?,?,?,?,?)""", (session, sample.wall, reason, json.dumps(before), json.dumps(after)))
+
+
+def correct_outcome(db, session, recall, confidence, difficulty, reason, sample):
+    row = _require(db, session, "finished")
+    if not reason.strip():
+        raise ValueError("Enter a reason for the correction.")
+    previous = db.execute("SELECT recall,confidence,experienced_difficulty FROM outcome "
+                          "WHERE study_session=?", (session,)).fetchone()
+    db.execute("""INSERT INTO outcome(study_session,recall,confidence,experienced_difficulty)
+        VALUES (?,?,?,?) ON CONFLICT(study_session) DO UPDATE SET recall=excluded.recall,
+        confidence=excluded.confidence,experienced_difficulty=excluded.experienced_difficulty""",
+        (session, recall, confidence, difficulty))
+    db.execute("""INSERT INTO session_edit(study_session,edited_utc,reason,before_json,after_json)
+        VALUES (?,?,?,?,?)""", (session, sample.wall, reason,
+        json.dumps(tuple(previous) if previous else None), json.dumps((recall, confidence, difficulty))))
+    if row["topic"] is not None:
+        rebuild_topic(db, row["topic"])

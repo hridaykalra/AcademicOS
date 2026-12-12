@@ -149,6 +149,23 @@ MIGRATIONS = (
         )""",
         "ALTER TABLE topic_event ADD COLUMN session INTEGER REFERENCES study_session(id)",
     )),
+    Migration(5, (
+        """CREATE TABLE revision_schedule (
+            topic INTEGER PRIMARY KEY REFERENCES topic(id), stage INTEGER NOT NULL,
+            due_date TEXT NOT NULL, last_evidence_utc INTEGER NOT NULL,
+            reason TEXT NOT NULL, policy_version INTEGER NOT NULL
+        )""",
+        """CREATE TABLE revision_decision (
+            id INTEGER PRIMARY KEY, topic INTEGER NOT NULL REFERENCES topic(id),
+            decided_utc INTEGER NOT NULL, source_key TEXT NOT NULL,
+            stage INTEGER NOT NULL, base_due_date TEXT NOT NULL, effective_due_date TEXT NOT NULL,
+            policy_version INTEGER NOT NULL, reason TEXT NOT NULL,
+            active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0,1))
+        )""",
+        """CREATE UNIQUE INDEX effective_revision_decision
+            ON revision_decision(topic,source_key) WHERE active=1""",
+        "CREATE INDEX revision_due ON revision_schedule(due_date,topic)",
+    )),
 )
 
 

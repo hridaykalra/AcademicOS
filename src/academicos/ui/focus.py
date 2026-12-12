@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
-from ..application.study import Sample, checkpoint, correct_focus, finish, resume, start
+from ..application.study import Sample, checkpoint, correct_focus, correct_outcome, finish, resume, start
 
 
 def duration(seconds):
@@ -93,6 +93,9 @@ class FocusPage(QWidget):
         correction = QPushButton("Correct focused time")
         correction.clicked.connect(self.correct)
         layout.addWidget(correction)
+        outcome = QPushButton("Correct learning outcome")
+        outcome.clicked.connect(self.correct_learning)
+        layout.addWidget(outcome)
         self.timer = QTimer(self)
         self.timer.setInterval(1000)
         self.timer.timeout.connect(self.tick)
@@ -264,3 +267,33 @@ class FocusPage(QWidget):
             reason, confirmed = QInputDialog.getText(self, "Correction reason", "Reason")
             if confirmed:
                 self.write_requested.emit(correct_focus, (row["id"], seconds, reason, Sample.now()), None)
+
+    def correct_learning(self):
+        item = self.history.currentItem()
+        if item is None:
+            return
+        row = item.data(0, Qt.ItemDataRole.UserRole)
+        dialog = OutcomeDialog(False, self)
+        dialog.setWindowTitle("Correct learning outcome")
+        dialog.covered.hide()
+        dialog.accomplishment.clear()
+        dialog.accomplishment.setPlaceholderText("Reason for correction")
+        dialog.recall.setCurrentIndex(dialog.recall.findData(row["recall"]))
+        dialog.confidence.setCurrentIndex(dialog.confidence.findData(row["confidence"]))
+        dialog.difficulty.setCurrentIndex(row["experienced_difficulty"] or 0)
+
+        def accepted():
+            def saved(_, error):
+                if error:
+                    dialog.error.setText(error)
+                    dialog.open()
+                else:
+                    dialog.deleteLater()
+            self.write_requested.emit(correct_outcome, (
+                row["id"], dialog.recall.currentData(), dialog.confidence.currentData(),
+                dialog.difficulty.currentIndex() or None, dialog.accomplishment.text(), Sample.now(),
+            ), saved)
+
+        dialog.accepted.connect(accepted)
+        dialog.rejected.connect(dialog.deleteLater)
+        dialog.open()

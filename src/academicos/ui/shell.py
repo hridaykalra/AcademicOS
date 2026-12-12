@@ -1,6 +1,7 @@
 """Main window, serialized background operations and navigation."""
 
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
@@ -9,9 +10,10 @@ from zipfile import BadZipFile
 from PySide6.QtCore import QTimer, Qt, Signal
 from PySide6.QtWidgets import (
     QFileDialog, QLabel, QMainWindow, QMessageBox, QPushButton, QTabWidget,
-    QVBoxLayout, QWidget,
+    QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
+from ..application.revisions import backfill, calendar_zone, read_revisions
 from ..application.study import read_study, recover
 from ..application.syllabus import read_note, read_syllabus, topic_history
 from ..application.workspace import Workspace
@@ -50,7 +52,11 @@ class Shell(QMainWindow):
         layout.addWidget(self.summary)
         open_workspace = QPushButton("Open &workspace")
         layout.addWidget(open_workspace)
-        layout.addStretch()
+        layout.addWidget(QLabel("Revision queue"))
+        self.revision_list = QTreeWidget()
+        self.revision_list.setHeaderLabels(["Topic", "Due", "Evidence"])
+        self.revision_list.setColumnWidth(0, 230)
+        layout.addWidget(self.revision_list, 1)
         self.tabs.addTab(today, "Today")
         self.editor = WorkspacePage()
         self.editor.write_requested.connect(self.write)
@@ -105,6 +111,8 @@ class Shell(QMainWindow):
             self.load_syllabus(self.syllabus.subject.currentData())
         elif self.tabs.widget(index) is self.focus:
             self.load_focus()
+        elif index == 0:
+            self.read_workspace()
 
     def load_syllabus(self, subject):
         def loaded(data, error):
@@ -131,14 +139,27 @@ class Shell(QMainWindow):
         self.submit(lambda: topic_history(self.workspace.database, topic), loaded)
 
     def read_workspace(self):
-        self.submit(self.workspace.snapshot, self.show_workspace)
+        self.submit(lambda: (self.workspace.snapshot(), read_revisions(self.workspace.database)),
+                    self.show_workspace)
 
     def show_workspace(self, snapshot, error):
         if error:
             self.statusBar().showMessage(error)
             return
-        self.editor.refresh(snapshot)
-        records, active = snapshot
+        workspace, revisions = snapshot
+        self.editor.refresh(workspace)
+        records, active = workspace
+        self.revision_list.clear()
+        today = datetime.now(calendar_zone()).date().isoformat()
+        if not revisions:
+            self.revision_list.addTopLevelItem(QTreeWidgetItem(["No reviews scheduled"]))
+        for row, reasons in revisions:
+            due = row["due_date"]
+            label = "Overdue" if due < today else "Today" if due == today else due
+            self.revision_list.addTopLevelItem(QTreeWidgetItem([
+                f"{row['title']} · {row['name']}", label,
+                " · ".join([row["reason"], *reasons]),
+            ]))
         period = next((item for item in records["semester"] if item.id == active), None)
         if period:
             count = sum(subject.parent == active and not subject.archived
@@ -243,7 +264,10 @@ class Shell(QMainWindow):
             def recovered(_, error):
                 self.statusBar().showMessage(error or "Backup restored.")
                 self.read_workspace()
-            self.submit(lambda: self.workspace.write(recover), recovered)
+            def repair():
+                self.workspace.write(recover)
+                self.workspace.write(backfill)
+            self.submit(repair, recovered)
 
         self.submit(lambda: stage_restore(Path(filename), staged), preview)
 

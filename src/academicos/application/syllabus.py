@@ -75,11 +75,7 @@ def accept_outline(db, subject, text, command_key):
     return len(rows)
 
 
-def set_coverage(db, topic, coverage, command_key):
-    if coverage not in ("pending", "active", "covered"):
-        raise ValueError("Select a valid coverage state.")
-    if db.execute("SELECT 1 FROM topic_event WHERE command_key = ?", (command_key,)).fetchone():
-        return
+def active_leaf_subject(db, topic):
     leaf = db.execute("""SELECT u.subject FROM topic t JOIN unit u ON t.unit = u.id
         WHERE t.id = ? AND t.archived = 0 AND u.archived = 0 AND NOT EXISTS (
             SELECT 1 FROM topic child WHERE child.parent_topic = t.id AND child.archived = 0
@@ -87,8 +83,20 @@ def set_coverage(db, topic, coverage, command_key):
     if leaf is None:
         raise ValueError("Coverage can be recorded on an active syllabus leaf.")
     _verify_subject(db, leaf[0])
-    db.execute("""INSERT INTO topic_event(topic, at_utc, kind, coverage, command_key)
-        VALUES (?, ?, 'coverage', ?, ?)""", (topic, int(time()), coverage, command_key))
+    return leaf[0]
+
+
+def set_coverage(db, topic, coverage, command_key, at_utc=None, session=None):
+    if coverage not in ("pending", "active", "covered"):
+        raise ValueError("Select a valid coverage state.")
+    if db.execute("SELECT 1 FROM topic_event WHERE command_key = ?", (command_key,)).fetchone():
+        return
+    active_leaf_subject(db, topic)
+    db.execute("""INSERT INTO topic_event(topic, at_utc, kind, coverage, command_key, session)
+        VALUES (?, ?, 'coverage', ?, ?, ?)""",
+        (topic, int(time()) if at_utc is None else at_utc, coverage, command_key, session))
+    from .revisions import rebuild_topic
+    rebuild_topic(db, topic)
 
 
 def topic_history(database, topic):
