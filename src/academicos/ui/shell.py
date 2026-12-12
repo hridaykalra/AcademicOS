@@ -239,10 +239,12 @@ class Shell(QMainWindow):
         self.submit(lambda:read_materials(self.workspace.database,subject,search,
                                           include_coursework=True),loaded)
 
-    def open_coursework_materials(self,subject):
+    def open_coursework_materials(self,subject,task):
         self.materials.subject.blockSignals(True)
         self.materials.subject.setCurrentIndex(self.materials.subject.findData(subject))
         self.materials.subject.blockSignals(False)
+        self.materials.search.clear()
+        self.materials.task=task
         self.navigation.blockSignals(True)
         self.navigation.setCurrentWidget(self.materials)
         self.navigation.blockSignals(False)

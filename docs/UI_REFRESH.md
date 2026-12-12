@@ -9,3 +9,11 @@ The sidebar groups study, academic work and workspace tools. The new layout take
 - FocusForge gives the timer and session controls a dedicated panel. The plan agenda exposes editing actions when a scheduled block is selected.
 
 The data schema is unchanged. The screen captures use synthetic academic data. Automated checks cover compact navigation, keyboard page search, and launching a review directly from Today. Wayland verification uses disposable profiles.
+
+## Subject and activity pages in 0.3.1
+
+The five activity screens use a primary action in the toolbar, contextual actions near the selected row, and an overview that matches the screen's purpose. Subjects shows coverage, Coursework shows task counts, Timetable shows the week and attendance, Materials shows the selected library scope, and Reports shows three focus metrics with date presets. At compact widths, the detail panel moves below the list.
+
+The laptop-size regression exercises topic coverage, status updates and scoped attachments, material search, attendance marking, and report drilldowns. It also checks that the five primary controls remain visible at 800×600. The screenshots use synthetic student data.
+
+![Subjects with syllabus coverage and a selected-topic panel](images/subjects.png)

@@ -8,8 +8,8 @@ from uuid import uuid4
 
 from PySide6.QtCore import QProcess, QTimer, Qt, Signal
 from PySide6.QtWidgets import (
-    QInputDialog, QMessageBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QGridLayout, QHBoxLayout, QLabel,
-    QPlainTextEdit, QPushButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
+    QInputDialog, QMessageBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QHBoxLayout, QLabel,
+    QPlainTextEdit, QProgressBar, QPushButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
 from ..application.syllabus import (
@@ -17,6 +17,9 @@ from ..application.syllabus import (
 )
 from ..application.revisions import request_review
 from ..domain.outline import parse_outline
+
+
+from .panels import ResponsiveSplit, actions_menu, button, label, panel, prepare_table
 
 
 COVERAGE = {"pending": "Not started", "active": "Studying", "covered": "Covered"}
@@ -206,48 +209,53 @@ class SyllabusPage(QWidget):
             lambda _: self.subject_changed.emit(self.subject.currentData())
         )
         controls.addWidget(self.subject, 1)
-        self.import_button = QPushButton("Add or &import outline")
-        self.import_button.clicked.connect(self.open_import)
+        self.import_button = button("Add or &import outline", self.open_import, primary=True)
         controls.addWidget(self.import_button)
         layout.addLayout(controls)
-        self.progress = QLabel()
-        layout.addWidget(self.progress)
-        self.tree = QTreeWidget()
+
+        summary, summary_layout = panel()
+        summary_layout.setContentsMargins(14, 10, 14, 10)
+        self.progress = label("", "SectionTitle")
+        self.meter = QProgressBar()
+        self.meter.setAccessibleName("Syllabus coverage")
+        self.meter.setTextVisible(False)
+        self.meter.setFixedHeight(5)
+        summary_layout.addWidget(self.progress)
+        summary_layout.addWidget(self.meter)
+        layout.addWidget(summary)
+
+        outline, outline_layout = panel("Outline")
+        self.tree = prepare_table(QTreeWidget(), ["Unit or topic", "Coverage"], [124], hierarchy=True)
         self.tree.setAccessibleName("Syllabus hierarchy")
-        self.tree.setHeaderLabels(["Syllabus", "Coverage"])
-        self.tree.setColumnWidth(0, 320)
         self.tree.currentItemChanged.connect(self.sync_actions)
-        layout.addWidget(self.tree)
-        actions = QHBoxLayout()
+        outline_layout.addWidget(self.tree, 1)
+
+        details, detail_layout = panel("Selected entry")
+        self.selection_title = label("Select a topic", "DetailTitle")
+        self.selection_hint = label("Choose a topic to record coverage or request a review.")
+        detail_layout.addWidget(self.selection_title)
+        detail_layout.addWidget(self.selection_hint)
         self.coverage = QComboBox()
         self.coverage.setAccessibleName("Topic coverage")
-        for key, label in COVERAGE.items():
-            self.coverage.addItem(label, key)
-        actions.addWidget(self.coverage)
-        self.change = QPushButton("&Save coverage")
-        self.change.clicked.connect(self.record)
-        actions.addWidget(self.change)
-        self.history = QPushButton("Topic &history")
-        self.history.clicked.connect(self.open_history)
-        actions.addWidget(self.history)
-        self.review = QPushButton("Request &review")
-        self.review.clicked.connect(self.request_review)
-        actions.addWidget(self.review)
-        actions.addStretch()
-        layout.addLayout(actions)
-        editing = QGridLayout()
-        self.editing = []
-        for label, callback in (
-            ("Rename", self.rename_node), ("Add child", self.add_node),
-            ("Move up", lambda: self.move(-1)), ("Move down", lambda: self.move(1)),
-            ("Archive", self.archive), ("Note", self.open_note),
-        ):
-            button = QPushButton(label)
-            button.clicked.connect(callback)
-            index = len(self.editing)
-            editing.addWidget(button, index // 3, index % 3)
-            self.editing.append(button)
-        layout.addLayout(editing)
+        for key, title in COVERAGE.items():
+            self.coverage.addItem(title, key)
+        detail_layout.addWidget(self.coverage)
+        self.change = button("&Save coverage", self.record, primary=True)
+        self.coverage.currentIndexChanged.connect(self.update_coverage_button)
+        self.review = button("Request &review", self.request_review)
+        self.history = button("View topic &history", self.open_history)
+        self.more, self.editing = actions_menu(self, (
+            ("Rename entry", self.rename_node),
+            ("Add sub-entry", self.add_node),
+            ("Move up", lambda: self.move(-1)),
+            ("Move down", lambda: self.move(1)),
+            ("Archive entry", self.archive),
+            ("Edit topic note", self.open_note),
+        ))
+        for control in (self.change, self.review, self.history, self.more):
+            detail_layout.addWidget(control)
+        detail_layout.addStretch()
+        layout.addWidget(ResponsiveSplit(outline, details), 1)
         self.sync_actions()
 
     def node(self):
@@ -335,6 +343,9 @@ class SyllabusPage(QWidget):
         else:
             self.progress.setText(f"{covered} of {total} topics covered" if total else
                                   "No topics yet. Add an outline to get started.")
+        self.meter.setVisible(bool(total))
+        self.meter.setRange(0,max(1,total))
+        self.meter.setValue(covered)
         self.sync_actions()
 
     def selected(self):
@@ -344,18 +355,30 @@ class SyllabusPage(QWidget):
     def sync_actions(self, *_):
         topic = self.selected()
         node = self.node()
-        for button in self.editing:
-            button.setEnabled(node is not None)
+        for action in self.editing:
+            action.setEnabled(node is not None)
         item = self.tree.currentItem()
         if item and topic and item.parent().data(0, Qt.ItemDataRole.UserRole) is not None:
             self.editing[1].setEnabled(False)
         self.editing[-1].setEnabled(topic is not None)
+        self.more.setEnabled(node is not None)
         self.history.setEnabled(topic is not None)
-        self.change.setEnabled(bool(topic and topic[2]))
-        self.coverage.setEnabled(self.change.isEnabled())
-        self.review.setEnabled(self.change.isEnabled())
+        leaf = bool(topic and topic[2])
+        for control in (self.change, self.coverage, self.review):
+            control.setEnabled(leaf)
+        self.selection_title.setText(item.text(0) if item else "Select a topic")
+        self.selection_hint.setText(
+            "Record coverage or add this topic to your review queue." if leaf else
+            "Coverage is tracked on topics without subtopics." if item else
+            "Choose a topic to record coverage or request a review."
+        )
         if topic:
             self.coverage.setCurrentIndex(self.coverage.findData(topic[1]))
+        self.update_coverage_button()
+
+    def update_coverage_button(self,*_):
+        topic=self.selected()
+        self.change.setEnabled(bool(topic and topic[2] and self.coverage.currentData()!=topic[1]))
 
     def record(self):
         self.write_requested.emit(set_coverage,

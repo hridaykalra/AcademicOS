@@ -44,6 +44,13 @@ def apply_theme(app):
         QLabel#TodayTitle {{ font-size: 45px; font-weight: 750; }}
         QLabel#DateLabel {{ color: {accent}; font-size: 12px; font-weight: 650; }}
         QLabel#SectionTitle {{ font-size: 16px; font-weight: 700; }}
+        QLabel#DetailTitle {{ font-size: 19px; font-weight: 700; }}
+        QLabel#MetricValue {{ font-size: 25px; font-weight: 700; color: {ink}; }}
+        QProgressBar {{ background: {control}; border: none; border-radius: 2px; }}
+        QProgressBar::chunk {{ background: {accent}; border-radius: 2px; }}
+        QMenu {{ background: {panel}; border: 1px solid {border}; padding: 4px; }}
+        QMenu::item {{ padding: 6px 22px 6px 8px; }}
+        QMenu::item:selected {{ background: {selection}; }}
         QFrame#StudyHero {{ background: {hero}; border: 1px solid {hero_border}; border-radius: 10px; }}
         QLabel#HeroLabel {{ color: {accent}; font-size: 11px; font-weight: 700; }}
         QLabel#HeroTitle {{ color: {hero_ink}; font-size: 23px; font-weight: 700; }}
@@ -66,7 +73,8 @@ def apply_theme(app):
         QPushButton:disabled {{ color: {mute}; background: {base}; }}
         QPushButton#Primary {{ background: {accent}; color: {on_accent};
             border: 1px solid {accent}; padding: 9px 16px; font-weight: 700; }}
-        QPushButton#Primary:hover {{ background: {selection}; color: {ink}; }}
+        QPushButton#Primary:hover:enabled {{ background: {selection}; color: {ink}; }}
+        QPushButton#Primary:disabled {{ background: {base}; color: {mute}; border-color: {border}; }}
         QPushButton#Primary:focus {{ border: 2px solid {ink}; padding: 8px 15px; }}
         QPushButton#Subtle {{ background: transparent; border-color: transparent; color: {accent}; }}
         QPushButton#Subtle:focus {{ border-color: {accent}; }}
@@ -79,6 +87,7 @@ def apply_theme(app):
         QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}
         QTreeWidget {{ background: {panel}; border: 1px solid {border}; border-radius: 5px; }}
         QTreeWidget::item {{ padding: 4px 3px; }}
+        QTreeWidget::item:selected {{ background: {selection}; color: {ink}; }}
         QHeaderView::section {{ background: {control}; color: {mute}; border: none;
             border-bottom: 1px solid {border}; padding: 7px 8px; }}
         QTabWidget::pane {{ border: 1px solid {border}; border-radius: 5px; }}

@@ -1,0 +1,84 @@
+"""Shared presentation for structured pages and their contextual actions."""
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QBoxLayout, QFrame, QHeaderView, QLabel, QMenu, QPushButton, QSizePolicy, QVBoxLayout,
+)
+
+
+def label(text="", style="Muted"):
+    widget = QLabel(text)
+    widget.setTextFormat(Qt.TextFormat.PlainText)
+    widget.setWordWrap(True)
+    widget.setObjectName(style)
+    return widget
+
+
+def button(text, callback=None, *, primary=False):
+    widget = QPushButton(text)
+    if primary:
+        widget.setObjectName("Primary")
+    if callback:
+        widget.clicked.connect(callback)
+    return widget
+
+
+def actions_menu(parent, items, title="More actions"):
+    control = button(title)
+    menu = QMenu(control)
+    actions = []
+    for text, callback in items:
+        action = menu.addAction(text)
+        action.triggered.connect(callback)
+        actions.append(action)
+    control.setMenu(menu)
+    return control, actions
+
+
+def panel(title=""):
+    frame = QFrame()
+    frame.setObjectName("Panel")
+    layout = QVBoxLayout(frame)
+    layout.setContentsMargins(14, 12, 14, 12)
+    layout.setSpacing(8)
+    if title:
+        layout.addWidget(label(title, "SectionTitle"))
+    return frame, layout
+
+
+def prepare_table(tree, headers, widths, *, hierarchy=False, minimum=175):
+    tree.setHeaderLabels(headers)
+    tree.setRootIsDecorated(hierarchy)
+    tree.setUniformRowHeights(True)
+    tree.setAlternatingRowColors(True)
+    tree.setMinimumHeight(minimum)
+    header = tree.header()
+    header.setStretchLastSection(False)
+    header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+    for index, width in enumerate(widths, start=1):
+        tree.setColumnWidth(index, width)
+    return tree
+
+
+class ResponsiveSplit(QFrame):
+    """Keep details next to a list at wide sizes and below it at compact sizes."""
+
+    def __init__(self, main, detail, *, minimum_width=815):
+        super().__init__()
+        self.minimum_width = minimum_width
+        self.detail = detail
+        self.columns = QBoxLayout(QBoxLayout.Direction.TopToBottom, self)
+        self.columns.setContentsMargins(0, 0, 0, 0)
+        self.columns.setSpacing(12)
+        self.columns.addWidget(main, 1)
+        self.columns.addWidget(detail)
+        self.detail.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
+
+    def resizeEvent(self, event):
+        self.columns.setDirection(QBoxLayout.Direction.LeftToRight
+                                  if event.size().width() >= self.minimum_width
+                                  else QBoxLayout.Direction.TopToBottom)
+        wide = self.columns.direction() == QBoxLayout.Direction.LeftToRight
+        self.detail.setMaximumWidth(320 if wide else 16_777_215)
+        self.detail.setMinimumWidth(245 if wide else 0)
+        super().resizeEvent(event)

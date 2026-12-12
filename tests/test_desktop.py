@@ -114,8 +114,8 @@ class DesktopTests(unittest.TestCase):
                 self.wait_for(lambda: shell.plan.preview is not None)
                 self.assertIn("minutes unscheduled", shell.plan.message.text())
                 shell.navigation.setCurrentWidget(shell.materials)
-                self.wait_for(shell.materials.buttons[0].isEnabled)
-                shell.materials.buttons[0].click()
+                self.wait_for(shell.materials.add_button.isEnabled)
+                shell.materials.add_button.click()
                 material = shell.materials.findChild(MaterialDialog)
                 material.title.setText("Lab reference")
                 material.kind.setCurrentIndex(material.kind.findData("web"))
@@ -125,8 +125,8 @@ class DesktopTests(unittest.TestCase):
                 ).click()
                 self.wait_for(lambda: shell.materials.tree.topLevelItemCount() == 1)
                 shell.navigation.setCurrentWidget(shell.coursework)
-                self.wait_for(shell.coursework.buttons[0].isEnabled)
-                shell.coursework.buttons[0].click()
+                self.wait_for(shell.coursework.add_button.isEnabled)
+                shell.coursework.add_button.click()
                 task = shell.coursework.findChild(CourseworkDialog)
                 task.title.setText("Measure focal length")
                 task.kind.setCurrentIndex(task.kind.findData("practical"))
@@ -137,8 +137,8 @@ class DesktopTests(unittest.TestCase):
                 shell.navigation.setCurrentIndex(0)
                 self.wait_for(lambda:"Measure focal length" in shell.today.due_coursework.topLevelItem(0).text(0))
                 shell.navigation.setCurrentWidget(shell.timetable)
-                self.wait_for(shell.timetable.buttons[0].isEnabled)
-                shell.timetable.buttons[0].click()
+                self.wait_for(shell.timetable.add_button.isEnabled)
+                shell.timetable.add_button.click()
                 class_form=shell.timetable.findChild(ClassDialog)
                 class_form.title.setText("Optics tutorial")
                 class_form.findChild(QDialogButtonBox).button(
@@ -148,7 +148,7 @@ class DesktopTests(unittest.TestCase):
                 self.assertEqual(next(iter(shell.timetable.rules.values()))["title"],"Optics tutorial")
                 shell.navigation.setCurrentWidget(shell.reports)
                 self.wait_for(lambda:shell.reports.data is not None and shell.navigation.isEnabled())
-                self.assertIn("1 sessions finished",shell.reports.summary.text())
+                self.assertEqual(shell.reports.metrics[1].text(),"1")
                 self.assertEqual(shell.reports.sessions.topLevelItemCount(),1)
 
 
@@ -286,6 +286,108 @@ class DesktopTests(unittest.TestCase):
                 shell.navigation.find_page()
                 self.wait_for(shell.navigation.isEnabled)
                 self.assertIs(shell.navigation.currentWidget(),shell.timetable)
+            finally:
+                self.wait_for(shell.navigation.isEnabled)
+                shell.close()
+
+    def test_laptop_pages_expose_common_actions_and_keep_context(self):
+        from datetime import datetime, timedelta
+        from academicos.application.coursework import save_coursework
+        from academicos.application.revisions import calendar_zone
+        from academicos.application.study import Sample, finish, start
+        from academicos.application.syllabus import accept_outline
+        from academicos.application.timetable import save_rule
+        from academicos.application.workspace import Record, Workspace, save_record, select_semester
+
+        zone=calendar_zone()
+        day=datetime.now(zone).date()-timedelta(days=1)
+        first,last=str(day-timedelta(days=14)),str(day+timedelta(days=28))
+        with TemporaryDirectory() as directory:
+            profile=Path(directory)
+            database=profile/"academic.sqlite3"
+            initialize(database)
+            write=Workspace(database).write
+            course=write(save_record,"course",Record(0,"Science",None,False))
+            year=write(save_record,"academic_year",Record(0,"Year",course,False,first,last))
+            period=write(save_record,"semester",Record(0,"Term",year,False,first,last))
+            write(select_semester,period)
+            subject=write(save_record,"subject",Record(0,"Optics",period,False))
+            write(accept_outline,subject,"Waves\n  Interference","outline")
+            task=write(save_coursework,None,subject,"practical","Diffraction report",last,None,
+                       "open","Include measured angles.",None)
+            write(save_rule,None,subject,"Wave lab","Lab 2",day.isoweekday(),540,600,first,last)
+            wall=int(datetime(day.year,day.month,day.day,11,tzinfo=zone).timestamp())
+            session=write(start,subject,None,"","learn",Sample(wall,0),"study")
+            write(finish,session,Sample(wall,0),Sample(wall+20,20),"good",None,None,"",False,"finish")
+
+            shell=Shell(profile,database)
+            shell.resize(1366,768)
+            shell.show()
+            try:
+                self.wait_for(shell.navigation.isEnabled)
+                shell.navigation.setCurrentWidget(shell.syllabus)
+                self.wait_for(lambda:shell.navigation.isEnabled() and shell.syllabus.tree.topLevelItemCount()==1)
+                self.assertFalse(shell.syllabus.import_button.visibleRegion().isEmpty())
+                topic=shell.syllabus.tree.topLevelItem(0).child(0)
+                shell.syllabus.tree.setCurrentItem(topic)
+                shell.syllabus.coverage.setCurrentIndex(2)
+                shell.syllabus.change.click()
+                self.wait_for(lambda:shell.syllabus.progress.text()=="1 of 1 topics covered")
+
+                shell.navigation.setCurrentWidget(shell.coursework)
+                self.wait_for(lambda:shell.navigation.isEnabled() and shell.coursework.tree.topLevelItemCount()==1)
+                self.assertFalse(shell.coursework.add_button.visibleRegion().isEmpty())
+                shell.coursework.tree.setCurrentItem(shell.coursework.tree.topLevelItem(0))
+                shell.coursework.status.setCurrentIndex(shell.coursework.status.findData("finished"))
+                shell.coursework.save_status.click()
+                self.wait_for(lambda:shell.navigation.isEnabled() and shell.coursework.selected()
+                              and shell.coursework.selected()["status"]=="finished")
+                shell.coursework.open_materials.click()
+                self.wait_for(lambda:shell.navigation.isEnabled() and shell.materials.task==task)
+                self.assertIn("Diffraction report",shell.materials.hint.text())
+                shell.materials.add_button.click()
+                form=shell.materials.findChild(MaterialDialog)
+                self.assertEqual(tuple(form.topic.currentData()),(None,task))
+                form.title.setText("Wave guide")
+                form.kind.setCurrentIndex(form.kind.findData("web"))
+                form.locator.setText("https://example.org/guide")
+                form.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Save).click()
+                self.wait_for(lambda:shell.navigation.isEnabled() and shell.materials.tree.topLevelItemCount()==1)
+                shell.materials.search.setText("other")
+                self.assertEqual(shell.materials.tree.topLevelItemCount(),0)
+                shell.materials.search.setText("wave")
+                self.assertEqual(shell.materials.tree.topLevelItemCount(),1)
+
+                shell.timetable.week=day-timedelta(days=day.weekday())
+                shell.navigation.setCurrentWidget(shell.timetable)
+                self.wait_for(lambda:shell.navigation.isEnabled() and shell.timetable.tree.topLevelItemCount()==1)
+                self.assertFalse(shell.timetable.add_button.visibleRegion().isEmpty())
+                shell.timetable.tree.setCurrentItem(shell.timetable.tree.topLevelItem(0))
+                shell.timetable.mark_value.setCurrentIndex(shell.timetable.mark_value.findData("present"))
+                shell.timetable.mark_button.click()
+                self.wait_for(lambda:shell.navigation.isEnabled() and shell.timetable.selected()
+                              and shell.timetable.selected().mark=="present")
+
+                shell.navigation.setCurrentWidget(shell.reports)
+                self.wait_for(lambda:shell.navigation.isEnabled() and shell.reports.data is not None)
+                shell.reports.preset.setCurrentIndex(1)
+                shell.reports.preset.activated.emit(1)
+                self.wait_for(lambda:shell.navigation.isEnabled() and shell.reports.days.topLevelItemCount()==30)
+                shell.reports.days.itemActivated.emit(shell.reports.days.topLevelItem(28),0)
+                self.assertIs(shell.reports.tabs.currentWidget(),shell.reports.sessions)
+                self.assertEqual(shell.reports.sessions.topLevelItemCount(),1)
+
+                shell.resize(800,600)
+                self.wait_for(lambda:shell.navigation.compact)
+                for page, control in ((shell.syllabus,shell.syllabus.import_button),
+                                      (shell.coursework,shell.coursework.add_button),
+                                      (shell.timetable,shell.timetable.add_button),
+                                      (shell.materials,shell.materials.add_button),
+                                      (shell.reports,shell.reports.refresh_button)):
+                    shell.navigation.setCurrentWidget(page)
+                    self.wait_for(shell.navigation.isEnabled)
+                    self.assertFalse(control.visibleRegion().isEmpty(),control.text())
+
             finally:
                 self.wait_for(shell.navigation.isEnabled)
                 shell.close()

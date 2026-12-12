@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.1 development build
+
+- Make subject coverage visible and put topic actions beside the selected syllabus entry.
+- Filter coursework by status, update a task from its details panel, and open its linked materials directly.
+- Put class creation, week navigation, attendance marking and calendar export in context.
+- Search materials as you type and clarify which files are referenced, copied or linked.
+- Add report date presets and separate focused time, completed sessions and unfocused time at a glance.
+
 ## 0.3.0 development build
 
 - Group the main pages in a left sidebar with a teaching-period switcher and keyboard page search.

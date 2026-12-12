@@ -4,23 +4,24 @@ from collections import defaultdict
 from datetime import date, datetime, timedelta
 
 from PySide6.QtCore import QDate, QRectF, Qt, Signal
-from PySide6.QtGui import QPainter, QPalette
+from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import (
-    QComboBox, QDateEdit, QGridLayout, QLabel, QPushButton, QTabWidget,
+    QComboBox, QDateEdit, QGridLayout, QHBoxLayout, QTabWidget,
     QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
 from ..application.revisions import calendar_zone
 from .focus import duration
 from .plans import stamp
+from .panels import button, label, panel
 
 
 class FocusChart(QWidget):
     def __init__(self):
         super().__init__()
         self.values=[]
-        self.setMinimumHeight(95)
-        self.setMaximumHeight(150)
+        self.setMinimumHeight(138)
+        self.setMaximumHeight(180)
         self.setAccessibleName("Focused time chart. The daily table provides the same values.")
 
     def set_days(self,days,first,last):
@@ -35,6 +36,7 @@ class FocusChart(QWidget):
 
     def paintEvent(self,event):
         painter=QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         box=self.rect().adjusted(81,14,-16,-27)
         palette=self.palette()
         painter.setPen(palette.mid().color())
@@ -47,10 +49,18 @@ class FocusChart(QWidget):
         painter.drawText(10,box.top()+painter.fontMetrics().ascent(),duration(peak))
         painter.drawText(55,box.bottom(),"0")
         width=box.width()/len(self.values)
+        spacing=min(10,max(2,width*.16))
         for index,(_,value) in enumerate(self.values):
-            height=max(1,box.height()*value/peak) if value else 0
-            bar=QRectF(box.left()+index*width+2,box.bottom()-height,max(1,width-4),height)
-            painter.fillRect(bar,palette.highlight())
+            height=max(2,box.height()*value/peak) if value else 0
+            bar=QRectF(box.left()+index*width+spacing/2,box.bottom()-height,
+                       max(1,width-spacing),height)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(palette.highlight())
+            if height:
+                painter.drawRoundedRect(bar,3,3)
+            else:
+                painter.fillRect(QRectF(bar.x(),box.bottom()-1,bar.width(),1),palette.mid())
+        painter.setPen(palette.text().color())
         painter.drawText(box.left(),box.bottom()+20,self.values[0][0].strftime("%d %b"))
         label=self.values[-1][0].strftime("%d %b")
         painter.drawText(box.right()-painter.fontMetrics().horizontalAdvance(label),box.bottom()+20,label)
@@ -64,38 +74,64 @@ class ReportsPage(QWidget):
         self.subjects=[]
         self.data=None
         layout=QVBoxLayout(self)
-        filters=QGridLayout()
         self.period=QComboBox()
         self.period.setAccessibleName("Report teaching period")
         self.subject=QComboBox()
         self.subject.setAccessibleName("Report subject")
         self.period.currentIndexChanged.connect(self.filter_subjects)
+        self.preset=QComboBox()
+        self.preset.setAccessibleName("Report date range")
+        for title,days in (("Last 7 days",7),("Last 30 days",30),("Last 90 days",90),("Custom dates",None)):
+            self.preset.addItem(title,days)
         today=datetime.now(calendar_zone()).date()
         self.first=QDateEdit(QDate.fromString(str(today-timedelta(days=6)),"yyyy-MM-dd"))
         self.last=QDateEdit(QDate.fromString(str(today),"yyyy-MM-dd"))
         for field in (self.first,self.last):
             field.setCalendarPopup(True)
-            field.setDisplayFormat("yyyy-MM-dd")
-        for index,(label,widget) in enumerate((("Teaching period",self.period),("Subject",self.subject),
-                                               ("From",self.first),("Through",self.last))):
-            title=QLabel(label)
-            title.setBuddy(widget)
-            filters.addWidget(title,index//2,index%2*2)
-            filters.addWidget(widget,index//2,index%2*2+1)
-        filters.setColumnStretch(1,1)
-        filters.setColumnStretch(3,1)
-        layout.addLayout(filters)
-        refresh=QPushButton("&Refresh report")
-        refresh.clicked.connect(self.load)
-        layout.addWidget(refresh,0,Qt.AlignmentFlag.AlignLeft)
-        self.summary=QLabel()
-        self.summary.setWordWrap(True)
+            field.setDisplayFormat("dd MMM yyyy")
+            field.dateChanged.connect(lambda *_:self.preset.setCurrentIndex(3))
+        self.preset.activated.connect(self.set_preset)
+        self.preset.currentIndexChanged.connect(self.show_date_fields)
+
+        filters=QGridLayout()
+        controls=((self.preset,"Date range"),(self.period,"Teaching period"),(self.subject,"Subject"),
+                  (self.first,"From"),(self.last,"Through"))
+        self.date_fields=[]
+        for index,(control,name) in enumerate(controls):
+            title=label(name)
+            title.setBuddy(control)
+            row,col=divmod(index,3)
+            filters.addWidget(title,2*row,col)
+            filters.addWidget(control,2*row+1,col)
+            filters.setColumnStretch(col,1)
+            if index>=3:
+                self.date_fields.extend((title,control))
+        self.refresh_button=button("&Update report",self.load,primary=True)
+        filter_bar=QHBoxLayout()
+        filter_bar.addLayout(filters,1)
+        filter_bar.addWidget(self.refresh_button,0,Qt.AlignmentFlag.AlignBottom)
+        layout.addLayout(filter_bar)
+        self.show_date_fields()
+
+        metrics=QHBoxLayout()
+        self.metrics=[]
+        for title in ("Focused time","Sessions finished","Unfocused time"):
+            frame,body=panel()
+            body.addWidget(label(title))
+            value=label("—","MetricValue")
+            body.addWidget(value)
+            self.metrics.append(value)
+            metrics.addWidget(frame,1)
+        layout.addLayout(metrics)
+        self.summary=label()
         layout.addWidget(self.summary)
         self.tabs=QTabWidget()
         layout.addWidget(self.tabs,1)
         focus=QWidget()
         content=QVBoxLayout(focus)
         self.chart=FocusChart()
+        self.chart_caption=label("Focus over time","SectionTitle")
+        content.addWidget(self.chart_caption)
         content.addWidget(self.chart)
         self.days=self.make_table("Daily focus",["Date","Focused time"])
         self.days.itemActivated.connect(self.drill_day)
@@ -144,6 +180,22 @@ class ReportsPage(QWidget):
                 self.subject.addItem(name,key)
         self.subject.setCurrentIndex(max(0,self.subject.findData(selected)))
 
+    def show_date_fields(self,*_):
+        for field in self.date_fields:
+            field.setVisible(self.preset.currentData() is None)
+
+    def set_preset(self,index):
+        days=self.preset.itemData(index)
+        if days is None:
+            self.first.setFocus()
+            return
+        today=QDate.currentDate()
+        for field,value in ((self.first,today.addDays(1-days)),(self.last,today)):
+            field.blockSignals(True)
+            field.setDate(value)
+            field.blockSignals(False)
+        self.load()
+
     def load(self,*_):
         first=date.fromisoformat(self.first.date().toString("yyyy-MM-dd"))
         last=date.fromisoformat(self.last.date().toString("yyyy-MM-dd"))
@@ -161,11 +213,16 @@ class ReportsPage(QWidget):
         focus=result["focus"]
         total=sum(focus["days"].values())
         median=focus["median_elapsed"]
+        self.metrics[0].setText(duration(total))
+        self.metrics[1].setText(str(focus["completed"]))
+        self.metrics[2].setText(duration(focus["unfocused"]))
         self.summary.setText(
-            f"{duration(total)} focused · {focus['completed']} sessions finished · "
-            f"{focus['interruptions']} interruptions · {duration(focus['unfocused'])} unfocused"
-            + (f" · Median elapsed {duration(int(median))}" if median is not None else "")
+            f"{focus['interruptions']} interruptions"
+            + (f"  ·  Median session {duration(int(median))}" if median is not None else "")
         )
+        days=(last-first).days+1
+        bucket="Day" if days<=31 else "Week" if days<=90 else "Month"
+        self.chart_caption.setText(f"Focused time by {bucket.lower()}")
         self.chart.set_days(focus["days"],first,last)
         self.days.clear()
         self.days.addTopLevelItems([

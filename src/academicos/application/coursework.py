@@ -35,6 +35,15 @@ def save_coursework(db, key, subject, kind, title, due, wall, status, detail, re
     return key
 
 
+def set_coursework_status(db, key, status):
+    row = db.execute("SELECT subject FROM coursework WHERE id=? AND archived=0", (key,)).fetchone()
+    if row is None:
+        raise ValueError("This coursework is no longer available.")
+    _verify_subject(db, row["subject"])
+    db.execute("UPDATE coursework SET status=? WHERE id=?", (status, key))
+
+
+
 def archive_coursework(db,key):
     db.execute("UPDATE coursework SET archived=1 WHERE id=?",(key,))
 

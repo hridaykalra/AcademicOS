@@ -1,16 +1,18 @@
 """Weekly class agenda, attendance marks and calendar export."""
 
 from datetime import date, datetime, timedelta
+from time import time
 
 from PySide6.QtCore import QDate, Qt, QTime, Signal
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDateEdit, QDialog, QDialogButtonBox, QFormLayout,
-    QGridLayout, QInputDialog, QLabel, QLineEdit, QPushButton, QTimeEdit,
+    QHBoxLayout, QInputDialog, QLabel, QLineEdit, QTimeEdit,
     QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
 from ..application.revisions import calendar_zone
 from ..application.timetable import mark_attendance, save_rule, set_exception, set_threshold
+from .panels import ResponsiveSplit, actions_menu, button, label, panel, prepare_table
 
 WEEKDAYS=("Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday")
 MARKS={None:"Unknown","present":"Present","absent":"Absent","excused":"Excused"}
@@ -119,45 +121,57 @@ class TimetablePage(QWidget):
         today=datetime.now(calendar_zone()).date()
         self.week=today-timedelta(days=today.weekday())
         layout=QVBoxLayout(self)
-        navigation=QGridLayout()
-        previous=QPushButton("Previous week")
-        previous.clicked.connect(lambda:self.move_week(-7))
-        upcoming=QPushButton("Next week")
-        upcoming.clicked.connect(lambda:self.move_week(7))
-        self.period=QLabel()
-        navigation.addWidget(previous,0,0)
-        navigation.addWidget(self.period,0,1)
-        navigation.addWidget(upcoming,0,2)
-        layout.addLayout(navigation)
-        self.tree=QTreeWidget()
+        toolbar=QHBoxLayout()
+        self.period=label("", "SectionTitle")
+        toolbar.addWidget(self.period,1)
+        self.export_button=button("Export &calendar",self.export)
+        self.add_button=button("Add weekly &class",lambda:self.edit(None),primary=True)
+        toolbar.addWidget(self.export_button)
+        toolbar.addWidget(self.add_button)
+        layout.addLayout(toolbar)
+
+        week,week_layout=panel("Weekly meetings")
+        navigation=QHBoxLayout()
+        navigation.addWidget(button("Previous",lambda:self.move_week(-7)))
+        navigation.addWidget(button("This week",self.reset_week))
+        navigation.addWidget(button("Next",lambda:self.move_week(7)))
+        navigation.addStretch()
+        week_layout.addLayout(navigation)
+        self.tree=prepare_table(QTreeWidget(),["Class","Date","Time","Room","Status"],[99,88,90,92])
         self.tree.setAccessibleName("Weekly class meetings")
-        self.tree.setHeaderLabels(["Class","Date","Time","Location","Attendance"])
-        self.tree.setColumnWidth(0,210)
-        self.tree.setUniformRowHeights(True)
-        layout.addWidget(self.tree,2)
-        self.attendance=QTreeWidget()
+        week_layout.addWidget(self.tree,1)
+        self.empty=label("No classes scheduled this week.")
+        week_layout.addWidget(self.empty)
+
+        details,detail_layout=panel("Selected class")
+        self.title=label("Select a class","DetailTitle")
+        self.detail=label("Choose a meeting to mark attendance or change its schedule.")
+        self.mark_value=QComboBox()
+        self.mark_value.setAccessibleName("Attendance mark")
+        for key,title in MARKS.items():
+            self.mark_value.addItem(title,key)
+        self.mark_button=button("Save &attendance",self.mark,primary=True)
+        self.mark_value.currentIndexChanged.connect(self.update_mark_button)
+        self.more,self.actions=actions_menu(self,(
+            ("Edit weekly class",self.edit_selected),
+            ("Move this meeting",self.move_occurrence),
+            ("Cancel this meeting",lambda:self.change_occurrence("cancel")),
+            ("Restore this meeting",lambda:self.change_occurrence("reset")),
+        ))
+        for control in (self.title,self.detail,self.mark_value,self.mark_button,self.more):
+            detail_layout.addWidget(control)
+        detail_layout.addStretch()
+        layout.addWidget(ResponsiveSplit(week,details),1)
+
+        attendance,attendance_layout=panel("Attendance by subject")
+        self.attendance=prepare_table(QTreeWidget(),["Subject","Present / recorded","Excused","Unknown"],
+                                      [180,82,82],minimum=132)
         self.attendance.setAccessibleName("Attendance by subject")
-        self.attendance.setHeaderLabels(["Subject","Present / recorded","Excused","Unknown"])
-        self.attendance.setMaximumHeight(150)
-        self.attendance.setColumnWidth(0,185)
-        layout.addWidget(self.attendance,1)
-        actions=QGridLayout()
-        self.buttons=[]
-        for index,(label,callback) in enumerate((
-            ("Add weekly &class",lambda:self.edit(None)),
-            ("&Edit weekly rule",self.edit_selected),
-            ("&Move occurrence",self.move_occurrence),
-            ("Cancel occurrence",lambda:self.change_occurrence("cancel")),
-            ("Restore occurrence",lambda:self.change_occurrence("reset")),
-            ("Mark &attendance",self.mark),
-            ("Set attendance threshold",self.threshold),
-            ("Export &calendar",self.export),
-        )):
-            button=QPushButton(label)
-            button.clicked.connect(callback)
-            actions.addWidget(button,index//3,index%3)
-            self.buttons.append(button)
-        layout.addLayout(actions)
+        self.attendance.setMaximumHeight(170)
+        self.threshold_button=button("Set attendance threshold",self.threshold)
+        attendance_layout.addWidget(self.attendance)
+        attendance_layout.addWidget(self.threshold_button,0,Qt.AlignmentFlag.AlignLeft)
+        layout.addWidget(attendance)
         self.tree.currentItemChanged.connect(self.update_buttons)
         self.attendance.currentItemChanged.connect(self.update_buttons)
         self.update_buttons()
@@ -168,11 +182,34 @@ class TimetablePage(QWidget):
 
     def update_buttons(self,*_):
         meeting=self.selected()
-        self.buttons[0].setEnabled(bool(self.subjects))
-        for button in self.buttons[1:6]:
-            button.setEnabled(meeting is not None)
-        self.buttons[6].setEnabled(self.attendance.currentItem() is not None)
-        self.buttons[7].setEnabled(self.semester is not None)
+        self.add_button.setEnabled(bool(self.subjects))
+        self.threshold_button.setEnabled(self.attendance.currentItem() is not None)
+        self.export_button.setEnabled(self.semester is not None)
+        self.more.setEnabled(meeting is not None)
+        markable=bool(meeting and not meeting.cancelled and meeting.end<=time())
+        self.mark_value.setEnabled(markable)
+        if meeting:
+            self.title.setText(meeting.title)
+            location=f" · {meeting.location}" if meeting.location else ""
+            date_text=meeting.day.strftime("%a %d %b")
+            state="Cancelled" if meeting.cancelled else "Available after class ends" if not markable else ""
+            self.detail.setText(f"{meeting.subject_name} · {date_text}{location}"+(f"\n{state}" if state else ""))
+            self.mark_value.setCurrentIndex(self.mark_value.findData(meeting.mark))
+        else:
+            self.title.setText("Select a class")
+            self.detail.setText("Choose a meeting to mark attendance or change its schedule.")
+        self.update_mark_button()
+
+    def update_mark_button(self,*_):
+        meeting=self.selected()
+        self.mark_button.setEnabled(bool(
+            meeting and self.mark_value.isEnabled() and self.mark_value.currentData()!=meeting.mark
+        ))
+
+    def reset_week(self):
+        today=datetime.now(calendar_zone()).date()
+        self.week=today-timedelta(days=today.weekday())
+        self.load()
 
     def load(self):
         self.load_requested.emit(self.week,self.week+timedelta(days=6))
@@ -187,6 +224,7 @@ class TimetablePage(QWidget):
         selected=self.selected()
         self.tree.clear()
         self.attendance.clear()
+        self.empty.setVisible(not meetings)
         self.period.setText(self.week.strftime("%d %b")+" – "+(self.week+timedelta(days=6)).strftime("%d %b"))
         zone=calendar_zone()
         for meeting in meetings:
@@ -266,11 +304,9 @@ class TimetablePage(QWidget):
         meeting=self.selected()
         if meeting is None:
             return
-        mark,accepted=QInputDialog.getItem(self,"Mark attendance","Attendance",
-                                           list(MARKS.values()),0,False)
-        if accepted:
-            key=next(key for key,label in MARKS.items() if label==mark)
-            self.write_requested.emit(mark_attendance,(meeting.rule,meeting.original.isoformat(),key),None)
+        self.write_requested.emit(mark_attendance,(
+            meeting.rule,meeting.original.isoformat(),self.mark_value.currentData(),
+        ),None)
 
     def threshold(self):
         subject=self.attendance.currentItem().data(0,Qt.ItemDataRole.UserRole)

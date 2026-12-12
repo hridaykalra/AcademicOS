@@ -5,15 +5,23 @@ from pathlib import Path
 from PySide6.QtCore import QMimeDatabase, Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QGridLayout, QLabel,
+    QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout, QLabel,
     QLineEdit, QMessageBox, QPushButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
 from ..application.materials import material_target, remove_material, save_material
+from .panels import ResponsiveSplit, actions_menu, button, label, panel, prepare_table
+
+SOURCE_LABELS = {"managed":"Managed copy","path":"File reference","web":"Web link"}
+SOURCE_HELP = {
+    "path":"Use the file at its current location. If it moves, you can relink it here.",
+    "managed":"Keep a copy in AcademicOS so it travels with your backups.",
+    "web":"Save a browser link. Use an HTTP or HTTPS address.",
+}
 
 
 class MaterialDialog(QDialog):
-    def __init__(self, row, topics, coursework, parent):
+    def __init__(self, row, topics, coursework, parent, *, task=None):
         super().__init__(parent)
         self.setWindowTitle("Edit material" if row else "Add material")
         row = row or {}
@@ -21,8 +29,8 @@ class MaterialDialog(QDialog):
         form = QFormLayout(self)
         self.title = QLineEdit(row.get("title",""))
         self.kind = QComboBox()
-        for kind, label in (("path","Reference a file"),("managed","Keep a copy"),("web","Web link")):
-            self.kind.addItem(label,kind)
+        for kind, title in (("path","Reference a file"),("managed","Keep a copy"),("web","Web link")):
+            self.kind.addItem(title,kind)
         self.kind.setCurrentIndex(self.kind.findData(row.get("kind","path")))
         self.locator = QLineEdit(row.get("locator",""))
         if row.get("kind") == "managed":
@@ -37,16 +45,25 @@ class MaterialDialog(QDialog):
             self.topic.addItem(f"Topic · {title}",(key,None))
         for key,title in coursework:
             self.topic.addItem(f"Coursework · {title}",(None,key))
-        selected=(row.get("topic"),row.get("coursework"))
+        selected=(row.get("topic"),row.get("coursework",task))
         for index in range(self.topic.count()):
             if tuple(self.topic.itemData(index))==selected:
                 self.topic.setCurrentIndex(index)
                 break
         self.tags = QLineEdit(row.get("tags",""))
-        for label, widget in (("&Title",self.title),("&Source",self.kind),
+        for caption, widget in (("&Title",self.title),("&Source",self.kind),
                               ("Path or &URL",self.locator),("",browse),("&Linked to",self.topic),
                               ("Tags (comma separated)",self.tags)):
-            form.addRow(label,widget)
+            form.addRow(caption,widget)
+        help_text=label(SOURCE_HELP[self.kind.currentData()])
+        form.addRow(help_text)
+        def update_source():
+            is_web=self.kind.currentData()=="web"
+            browse.setEnabled(not is_web)
+            self.locator.setPlaceholderText("https://…" if is_web else "Choose a local file")
+            help_text.setText(SOURCE_HELP[self.kind.currentData()])
+        self.kind.currentIndexChanged.connect(update_source)
+        update_source()
         self.error = QLabel()
         self.error.setWordWrap(True)
         form.addRow(self.error)
@@ -77,44 +94,49 @@ class MaterialsPage(QWidget):
         self.profile = profile
         self.topics = []
         self.coursework = []
+        self.rows = []
+        self.task = None
         layout = QVBoxLayout(self)
-        controls = QGridLayout()
+        toolbar = QHBoxLayout()
         self.subject = QComboBox()
         self.subject.setAccessibleName("Materials subject")
-        self.subject.currentIndexChanged.connect(self.load)
+        self.subject.currentIndexChanged.connect(self.switch_subject)
         self.search = QLineEdit()
         self.search.setAccessibleName("Search materials")
         self.search.setPlaceholderText("Search titles, topics or tags")
-        self.search.returnPressed.connect(self.load)
-        search_button = QPushButton("&Search")
-        search_button.clicked.connect(self.load)
-        controls.addWidget(self.subject,0,0)
-        controls.addWidget(self.search,0,1)
-        controls.addWidget(search_button,0,2)
-        layout.addLayout(controls)
-        self.hint = QLabel("Choose a subject to view its materials.")
-        self.hint.setWordWrap(True)
-        layout.addWidget(self.hint)
-        self.tree = QTreeWidget()
+        self.search.setClearButtonEnabled(True)
+        self.search.textChanged.connect(self.render_rows)
+        self.add_button = button("&Add material",lambda:self.edit(None),primary=True)
+        toolbar.addWidget(self.subject,1)
+        toolbar.addWidget(self.search,2)
+        toolbar.addWidget(self.add_button)
+        layout.addLayout(toolbar)
+
+        context = QHBoxLayout()
+        self.hint = label("Choose a subject to view its materials.")
+        self.clear_task = button("Show all subject materials",self.reset_task)
+        self.clear_task.hide()
+        context.addWidget(self.hint,1)
+        context.addWidget(self.clear_task)
+        layout.addLayout(context)
+
+        library, library_layout = panel("Library")
+        self.tree = prepare_table(QTreeWidget(),["Title","Source","Linked to","Tags"],[110,150,100])
         self.tree.setAccessibleName("Study materials")
-        self.tree.setHeaderLabels(["Title","Type","Linked to","Tags"])
-        self.tree.setColumnWidth(0,250)
-        self.tree.itemActivated.connect(lambda *_: self.open_selected())
+        self.tree.itemActivated.connect(lambda *_:self.open_selected())
         self.tree.currentItemChanged.connect(self.enable_actions)
-        layout.addWidget(self.tree)
-        actions = QGridLayout()
-        self.buttons = []
-        for index, (label, action) in enumerate((
-            ("&Add material",lambda: self.edit(None)),
-            ("&Open",self.open_selected),
-            ("&Edit or relink",lambda: self.edit(self.selected())),
-            ("&Remove",self.remove),
-        )):
-            button = QPushButton(label)
-            button.clicked.connect(action)
-            self.buttons.append(button)
-            actions.addWidget(button,index//2,index%2)
-        layout.addLayout(actions)
+        library_layout.addWidget(self.tree,1)
+
+        info, info_layout = panel("Selected material")
+        self.title = label("Select a material","DetailTitle")
+        self.details = label("Open a file or link, or edit its source and tags.")
+        self.open_button = button("&Open material",self.open_selected,primary=True)
+        self.relink = button("&Edit or relink",lambda:self.edit(self.selected()))
+        self.more,_ = actions_menu(self,(("Remove material",self.remove),))
+        for widget in (self.title,self.details,self.open_button,self.relink,self.more):
+            info_layout.addWidget(widget)
+        info_layout.addStretch()
+        layout.addWidget(ResponsiveSplit(library,info),1)
         self.enable_actions()
 
     def selected(self):
@@ -122,35 +144,78 @@ class MaterialsPage(QWidget):
         return item.data(0,Qt.ItemDataRole.UserRole) if item else None
 
     def enable_actions(self,*_):
-        self.buttons[0].setEnabled(self.subject.currentData() is not None)
-        for button in self.buttons[1:]:
-            button.setEnabled(self.selected() is not None)
+        row = self.selected()
+        self.add_button.setEnabled(self.subject.currentData() is not None)
+        for control in (self.open_button,self.relink,self.more):
+            control.setEnabled(row is not None)
+        self.title.setText(row["title"] if row else "Select a material")
+        if row:
+            linked = row["topic_title"] or row["coursework_title"] or "Subject only"
+            detail = f"{SOURCE_LABELS[row['kind']]} · {linked}"
+            if row["kind"] != "managed":
+                detail += f"\n{row['locator']}"
+            if row["tags"]:
+                detail += f"\nTags · {row['tags']}"
+            self.details.setText(detail)
+        else:
+            self.details.setText("Open a file or link, or edit its source and tags.")
 
-    def load(self,*_):
-        self.load_requested.emit(self.subject.currentData(),self.search.text())
+    def load(self):
+        self.load_requested.emit(self.subject.currentData(),"")
+
+    def switch_subject(self,*_):
+        self.task = None
+        self.load()
+
+    def reset_task(self):
+        self.task = None
+        self.render_rows()
 
     def refresh(self,data):
-        subjects, subject, self.topics, rows, self.coursework = data
+        subjects, subject, self.topics, self.rows, self.coursework = data
         self.subject.blockSignals(True)
         self.subject.clear()
         for key,name,semester in subjects:
             self.subject.addItem(f"{name} · {semester}",key)
         self.subject.setCurrentIndex(self.subject.findData(subject))
         self.subject.blockSignals(False)
+        if self.task not in {key for key,_ in self.coursework}:
+            self.task = None
+        self.render_rows()
+
+    def render_rows(self,*_):
+        selected = self.selected()
+        search = self.search.text().strip().casefold()
+        matches = 0
         self.tree.clear()
-        labels = {"managed":"Managed copy","path":"File reference","web":"Web link"}
-        for row in rows:
-            item = QTreeWidgetItem([row["title"],labels[row["kind"]],row["topic_title"] or row["coursework_title"] or "",row["tags"]])
+        for row in self.rows:
+            linked = row["topic_title"] or row["coursework_title"] or ""
+            if self.task is not None and row["coursework"] != self.task:
+                continue
+            if search and not any(search in value.casefold() for value in (row["title"],row["tags"],linked)):
+                continue
+            item = QTreeWidgetItem([row["title"],SOURCE_LABELS[row["kind"]],linked,row["tags"]])
             item.setData(0,Qt.ItemDataRole.UserRole,row)
             self.tree.addTopLevelItem(item)
-        self.hint.setText(f"{len(rows)} materials" if subjects else "Create a subject in Workspace first.")
+            matches += 1
+            if selected and row["id"] == selected["id"]:
+                self.tree.setCurrentItem(item)
+        task_title = dict(self.coursework).get(self.task)
+        self.clear_task.setVisible(task_title is not None)
+        if task_title:
+            self.hint.setText(f"{task_title}  ·  {matches} linked materials")
+        elif self.subject.currentData() is not None:
+            self.hint.setText(f"{matches} materials" if matches else
+                              "No matching materials." if search else "Add a file or web link for this subject.")
+        else:
+            self.hint.setText("Create a subject in Workspace before adding materials.")
         self.enable_actions()
 
     def edit(self,row):
         subject = self.subject.currentData()
         if subject is None:
             return
-        dialog = MaterialDialog(row,self.topics,self.coursework,self)
+        dialog = MaterialDialog(row,self.topics,self.coursework,self,task=self.task)
 
         def accepted():
             def done(_,error):

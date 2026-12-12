@@ -22,10 +22,10 @@
 
 ## Verified
 
-- 50 automated tests include a Qt workflow through syllabus import and coverage, FocusForge outcome entry and the exam preview, along with database integration tests for stale plans, misses, pins and planned-session completion.
+- 51 automated tests include a Qt workflow through syllabus import and coverage, FocusForge outcome entry and the exam preview, along with database integration tests for stale plans, misses, pins and planned-session completion.
 - The integrated build reached window shown in 580 ms in a single Wayland smoke test. An earlier foundation sample measured 63,489 KiB PSS and no measurable CPU use over five idle seconds.
 - The pure planner generated a 14-day preview for 500 synthetic leaves in roughly 0.20 s in a single sample. The database and UI were outside that measurement.
-- The 0.3.0 Arch package was rebuilt with dependency checks enabled. The updated per-user Omarchy launcher passed a Wayland smoke test. Clean installation and upgrades through pacman remain release checks.
+- The 0.3.1 Arch package was rebuilt with dependency checks enabled. The updated per-user Omarchy launcher passed a Wayland smoke test. Clean installation and upgrades through pacman remain release checks.
 
 - [MVP qualification](docs/MVP_QUALIFICATION.md) records the populated-profile performance and recovery results.
 

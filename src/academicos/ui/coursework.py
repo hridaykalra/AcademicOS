@@ -5,11 +5,12 @@ from time import time
 from PySide6.QtCore import QDate, Qt, QTime, Signal
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDateEdit, QDialog, QDialogButtonBox, QFormLayout,
-    QGridLayout, QLabel, QLineEdit, QMessageBox, QPlainTextEdit, QPushButton,
+    QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPlainTextEdit,
     QTimeEdit, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
-from ..application.coursework import ACTIVE, archive_coursework, save_coursework
+from ..application.coursework import ACTIVE, archive_coursework, save_coursework, set_coursework_status
+from .panels import ResponsiveSplit, actions_menu, button, label, panel, prepare_table
 from .plans import stamp
 
 STATUS = {"open":"Open","in_progress":"In progress","finished":"Finished","submitted":"Submitted"}
@@ -95,40 +96,61 @@ def deadline_label(row):
 
 class CourseworkPage(QWidget):
     write_requested=Signal(object,object,object)
-    material_requested=Signal(object)
+    material_requested=Signal(object,object)
 
     def __init__(self):
         super().__init__()
-        self.subjects=[]
-        layout=QVBoxLayout(self)
-        self.summary=QLabel("Create a subject before adding coursework.")
-        self.summary.setWordWrap(True)
-        layout.addWidget(self.summary)
-        self.tree=QTreeWidget()
+        self.subjects = []
+        self.rows = []
+        layout = QVBoxLayout(self)
+        toolbar = QHBoxLayout()
+        self.filter = QComboBox()
+        self.filter.setAccessibleName("Coursework filter")
+        for name,key in (("All coursework","all"),("To do","active"),
+                         ("Finished or submitted","completed")):
+            self.filter.addItem(name,key)
+        self.filter.currentIndexChanged.connect(self.render_rows)
+        toolbar.addWidget(self.filter)
+        toolbar.addStretch()
+        self.add_button = button("&Add coursework",lambda:self.edit(None),primary=True)
+        toolbar.addWidget(self.add_button)
+        layout.addLayout(toolbar)
+
+        overview, overview_layout = panel()
+        self.summary = label("Create a subject before adding coursework.", "SectionTitle")
+        overview_layout.addWidget(self.summary)
+        layout.addWidget(overview)
+
+        work, work_layout = panel("Assignments and practicals")
+        self.tree = prepare_table(QTreeWidget(),["Coursework","Subject","Kind","Deadline","Status"],
+                                  [110,84,132,100])
         self.tree.setAccessibleName("Assignments and practicals")
-        self.tree.setHeaderLabels(["Coursework","Subject","Kind","Deadline","Status"])
-        self.tree.setColumnWidth(0,240)
         self.tree.currentItemChanged.connect(self.selection)
         self.tree.itemActivated.connect(lambda *_:self.edit(self.selected()))
-        layout.addWidget(self.tree,1)
-        self.detail=QPlainTextEdit()
+        work_layout.addWidget(self.tree,1)
+
+        info, info_layout = panel("Selected coursework")
+        self.title = label("Select coursework", "DetailTitle")
+        self.metadata = label()
+        self.detail = QPlainTextEdit()
         self.detail.setReadOnly(True)
         self.detail.setAccessibleName("Selected coursework and supporting materials")
         self.detail.setMaximumBlockCount(500)
-        layout.addWidget(self.detail)
-        buttons=QGridLayout()
-        self.buttons=[]
-        for index,(label,callback) in enumerate((
-            ("&Add coursework",lambda:self.edit(None)),
-            ("&Edit",lambda:self.edit(self.selected())),
-            ("Supporting &materials",self.materials),
-            ("&Archive",self.archive),
-        )):
-            button=QPushButton(label)
-            button.clicked.connect(callback)
-            buttons.addWidget(button,index//2,index%2)
-            self.buttons.append(button)
-        layout.addLayout(buttons)
+        self.detail.setMaximumHeight(90)
+        self.status = QComboBox()
+        self.status.setAccessibleName("Coursework status")
+        for key,title in STATUS.items():
+            self.status.addItem(title,key)
+        self.save_status = button("Save &status",self.change_status,primary=True)
+        self.status.currentIndexChanged.connect(self.update_status_button)
+        self.open_materials = button("Supporting &materials",self.materials)
+        self.more,_ = actions_menu(self, (("Edit coursework",lambda:self.edit(self.selected())),
+                                          ("Archive coursework",self.archive)))
+        for widget in (self.title,self.metadata,self.detail,self.status,
+                       self.save_status,self.open_materials,self.more):
+            info_layout.addWidget(widget)
+        info_layout.addStretch()
+        layout.addWidget(ResponsiveSplit(work,info),1)
         self.selection()
 
     def selected(self):
@@ -137,27 +159,52 @@ class CourseworkPage(QWidget):
 
     def selection(self,*_):
         row=self.selected()
-        self.buttons[0].setEnabled(bool(self.subjects))
-        for button in self.buttons[1:]:
-            button.setEnabled(row is not None)
-        self.detail.setPlainText(("" if row is None else
-            (row["detail"] or "")+"\n\nSupporting materials\n"+
-            ("\n".join(row["materials"]) or "No materials linked")
-        ).strip())
+        self.add_button.setEnabled(bool(self.subjects))
+        for widget in (self.status,self.save_status,self.open_materials,self.more):
+            widget.setEnabled(row is not None)
+        self.title.setText(row["title"] if row else "Select coursework")
+        self.metadata.setText(f"{row['subject_name']} · {deadline_label(row)}" if row else
+                              "View the deadline, update status, or open supporting materials.")
+        self.detail.setVisible(bool(row and (row["detail"] or row["materials"])))
+        if row:
+            self.status.setCurrentIndex(self.status.findData(row["status"]))
+            self.detail.setPlainText(((row["detail"] or "")+"\n\nSupporting materials\n"+
+                ("\n".join(row["materials"]) or "No materials linked")).strip())
+
+        self.update_status_button()
+
+    def update_status_button(self,*_):
+        row=self.selected()
+        self.save_status.setEnabled(bool(row and self.status.currentData()!=row["status"]))
+
+    def change_status(self):
+        row=self.selected()
+        if row and self.status.currentData()!=row["status"]:
+            self.write_requested.emit(set_coursework_status,(row["id"],self.status.currentData()),None)
 
     def refresh(self,data):
-        self.subjects,rows=data
+        self.subjects,self.rows=data
+        self.render_rows()
+
+    def render_rows(self,*_):
         last=self.selected()
+        mode=self.filter.currentData()
         self.tree.clear()
-        for row in rows:
+        for row in self.rows:
+            active=row["status"] in ACTIVE
+            if (mode=="active" and not active) or (mode=="completed" and active):
+                continue
             item=QTreeWidgetItem([row["title"],row["subject_name"],row["kind"].capitalize(),
                                    deadline_label(row),STATUS[row["status"]]])
             item.setData(0,Qt.ItemDataRole.UserRole,row)
             self.tree.addTopLevelItem(item)
             if last and last["id"]==row["id"]:
                 self.tree.setCurrentItem(item)
-        self.summary.setText(f"{len(rows)} assignments and practicals" if self.subjects
-                             else "Create a subject in Workspace before adding coursework.")
+        active=sum(row["status"] in ACTIVE for row in self.rows)
+        overdue=sum(row["status"] in ACTIVE and row["due_utc"] is not None
+                    and row["due_utc"]<=int(time()) for row in self.rows)
+        self.summary.setText(f"{active} to do  ·  {overdue} overdue  ·  {len(self.rows)-active} completed"
+                             if self.subjects else "Create a subject in Workspace before adding coursework.")
         self.selection()
 
     def edit(self,row):
@@ -179,7 +226,7 @@ class CourseworkPage(QWidget):
     def materials(self):
         row=self.selected()
         if row:
-            self.material_requested.emit(row["subject"])
+            self.material_requested.emit(row["subject"],row["id"])
 
     def archive(self):
         row=self.selected()
