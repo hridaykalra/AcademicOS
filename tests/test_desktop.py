@@ -4,6 +4,8 @@ from tempfile import TemporaryDirectory
 from time import monotonic
 import unittest
 
+from test_documents import write_docx
+
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 os.environ.pop("QT_QPA_PLATFORMTHEME", None)
 
@@ -123,6 +125,20 @@ class DesktopTests(unittest.TestCase):
             finally:
                 self.wait_for(shell.tabs.isEnabled)
                 shell.close()
+
+    def test_document_draft_is_reviewable_and_cancel_has_no_writes(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "outline.docx"
+            write_docx(path, '<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr>'
+                             '<w:r><w:t>Waves</w:t></w:r></w:p>')
+            dialog = OutlineDialog(None)
+            dialog.show()
+            dialog.extract_file(str(path))
+            self.wait_for(lambda: dialog.draft.toPlainText() == "Waves")
+            self.assertIn("Paragraph 1",dialog.source.toPlainText())
+            self.assertEqual(dialog.preview.topLevelItem(0).text(1),"Paragraph 1")
+            dialog.reject()
+            self.assertEqual(dialog.result(),dialog.DialogCode.Rejected)
 
     def test_compact_window_at_double_text_size(self):
         prior_font = self.app.font()

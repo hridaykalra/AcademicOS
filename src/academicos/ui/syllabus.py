@@ -1,10 +1,12 @@
 """Syllabus navigation, reviewed text import and coverage actions."""
 
 from datetime import datetime
+import json
+import sys
 from pathlib import Path
 from uuid import uuid4
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QProcess, QTimer, Qt, Signal
 from PySide6.QtWidgets import (
     QInputDialog, QMessageBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QGridLayout, QHBoxLayout, QLabel,
     QPlainTextEdit, QPushButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
@@ -24,16 +26,31 @@ class OutlineDialog(QDialog):
     def __init__(self, parent):
         super().__init__(parent)
         self.setWindowTitle("Review syllabus outline")
-        self.resize(720, 460)
+        self.resize(900,560)
+        self.imported_lines = {}
         self.command_key = uuid4().hex
         layout = QVBoxLayout(self)
         guidance = QLabel("Enter one unit per unindented line. Indent topics by two spaces "
                           "and subtopics by four. Saving appends units to this subject.")
         guidance.setWordWrap(True)
         layout.addWidget(guidance)
-        load = QPushButton("Open &text file")
-        load.clicked.connect(self.load)
-        layout.addWidget(load)
+        controls = QHBoxLayout()
+        self.load_button = QPushButton("Open &syllabus file")
+        self.load_button.clicked.connect(self.load)
+        self.cancel_import = QPushButton("Stop extraction")
+        self.cancel_import.clicked.connect(self.stop_extraction)
+        self.cancel_import.setEnabled(False)
+        controls.addWidget(self.load_button)
+        controls.addWidget(self.cancel_import)
+        controls.addStretch()
+        layout.addLayout(controls)
+        self.process = QProcess(self)
+        self.process.finished.connect(self.import_finished)
+        self.process.errorOccurred.connect(self.import_error)
+        self.timeout = QTimer(self)
+        self.timeout.setSingleShot(True)
+        self.timeout.timeout.connect(lambda: self.stop_extraction("Extraction timed out."))
+        self.stopped = None
         columns = QHBoxLayout()
         self.draft = QPlainTextEdit()
         self.draft.setAccessibleName("Editable outline")
@@ -43,7 +60,12 @@ class OutlineDialog(QDialog):
         self.preview.itemActivated.connect(self.show_line)
         columns.addWidget(self.draft)
         columns.addWidget(self.preview)
-        layout.addLayout(columns)
+        layout.addLayout(columns,2)
+        self.source = QPlainTextEdit()
+        self.source.setReadOnly(True)
+        self.source.setAccessibleName("Extracted source and locations")
+        self.source.hide()
+        layout.addWidget(self.source,1)
         self.message = QLabel()
         self.message.setWordWrap(True)
         layout.addWidget(self.message)
@@ -56,13 +78,20 @@ class OutlineDialog(QDialog):
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
         self.draft.textChanged.connect(self.rebuild)
+        self.finished.connect(lambda: self.stop_extraction())
         self.rebuild()
 
     def load(self):
-        filename, _ = QFileDialog.getOpenFileName(self, "Open text syllabus", "",
-                                                   "Text documents (*.txt)")
+        filename, _ = QFileDialog.getOpenFileName(self,"Open syllabus","",
+            "Syllabus documents (*.txt *.pdf *.docx)")
+
         if not filename:
             return
+        if Path(filename).suffix.lower() in {".pdf",".docx"}:
+            self.extract_file(filename)
+            return
+        self.imported_lines = {}
+        self.source.hide()
         try:
             with Path(filename).open("rb") as file:
                 contents = file.read(1024**2 + 1)
@@ -74,8 +103,63 @@ class OutlineDialog(QDialog):
         except ValueError as error:
             self.message.setText(str(error))
 
+    def extract_file(self,filename):
+        self.stopped = None
+        self.load_button.setEnabled(False)
+        self.cancel_import.setEnabled(True)
+        self.save.setEnabled(False)
+        self.draft.setReadOnly(True)
+        self.message.setText("Extracting syllabus text…")
+        self.timeout.start(30_000)
+        self.process.start(sys.executable,["-m","academicos.workers.documents",filename])
+
+    def stop_extraction(self,message="Extraction cancelled."):
+        if self.process.state() != QProcess.ProcessState.NotRunning:
+            self.stopped = message if isinstance(message,str) else "Extraction cancelled."
+            self.process.kill()
+
+    def restore_controls(self):
+        self.timeout.stop()
+        self.load_button.setEnabled(True)
+        self.cancel_import.setEnabled(False)
+        self.draft.setReadOnly(False)
+        self.rebuild()
+
+    def import_error(self,error):
+        if error == QProcess.ProcessError.FailedToStart:
+            self.restore_controls()
+            self.message.setText("The document extraction worker could not start.")
+
+    def import_finished(self,exit_code,exit_status):
+        self.restore_controls()
+        if self.stopped:
+            self.message.setText(self.stopped)
+            return
+        if exit_code or exit_status != QProcess.ExitStatus.NormalExit:
+            self.message.setText("Extraction ended before a draft was ready.")
+            return
+        try:
+            result = json.loads(bytes(self.process.readAllStandardOutput()))
+        except (ValueError,UnicodeError):
+            self.message.setText("The extraction worker returned an unreadable draft.")
+            return
+        if "error" in result:
+            self.message.setText(result["error"])
+            return
+        draft = result["draft"]
+        self.imported_lines = {
+            index:(line,span) for index,(line,span) in enumerate(
+                zip(draft.splitlines(),result["spans"]),1
+            )
+        }
+        self.source.setPlainText(result["source"])
+        self.source.show()
+        self.draft.setPlainText(draft)
+        self.message.setText(f"Review the suggestions before saving. "
+                             f"{result['unassigned']} source lines were left unassigned.")
+
     def show_line(self, item, _):
-        block = self.draft.document().findBlockByNumber(int(item.text(1)) - 1)
+        block = self.draft.document().findBlockByNumber(item.data(0,Qt.ItemDataRole.UserRole) - 1)
         cursor = self.draft.textCursor()
         cursor.setPosition(block.position())
         self.draft.setTextCursor(cursor)
@@ -90,8 +174,12 @@ class OutlineDialog(QDialog):
             self.message.setText(str(error))
             return
         parents = {}
+        lines = self.draft.toPlainText().splitlines()
         for row in rows:
-            item = QTreeWidgetItem([row.title, str(row.line)])
+            original, span = self.imported_lines.get(row.line,("", ""))
+            location = span if lines[row.line-1] == original else f"Draft line {row.line}"
+            item = QTreeWidgetItem([row.title,location])
+            item.setData(0,Qt.ItemDataRole.UserRole,row.line)
             if row.depth == 0:
                 self.preview.addTopLevelItem(item)
             else:
