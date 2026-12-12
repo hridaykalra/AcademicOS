@@ -24,6 +24,10 @@
 
 ## Verified
 
+- The 0.11.0 functional pass checked fresh setup, syllabus creation and editing, coverage and task independence, PDF upload and opening, and workspace isolation. A failed coverage write now reverts the checkbox and reports the error beside the syllabus.
+- The visual and fresh-review passes used temporary profiles at 1366 × 768 and 800 × 600, with empty screens and a long-name fixture containing six units and 144 topics. They identified overlapping unit progress text and a PDF action below the fold. The revised screens show one progress value per unit and keep the open action visible for a single PDF at 800 × 600.
+- The 0.11.0 Arch package built, and the installed Omarchy launcher opened on Wayland with a temporary populated profile.
+
 - The 0.10.0 returning-student fixture used two academic years and 21 subjects, including a subject name shared by both years. Checks covered filtering subject cards, finding a nested PDF from its subject page after the source file was removed, retaining an unsaved assignment edit across year switches while the app was open, and editing a task linked to an archived subject. The Arch build and installed Wayland smoke test passed.
 
 - The 0.9.0 first-use walkthrough covered an empty profile, a year with no subjects, and populated libraries at laptop and compact widths. Local actions replace the shared Add menu. The Arch package built, and the installed Omarchy launcher opened on Wayland with a fresh profile.

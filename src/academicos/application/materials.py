@@ -111,7 +111,9 @@ def material_target(profile, row):
         if not path.is_file():
             raise OSError
     except OSError:
-        raise ValueError("The file is missing. Edit the material to locate a replacement.") from None
+        if row["kind"] == "managed":
+            raise ValueError("The stored copy is missing. Restore a backup containing it or upload the original PDF again.") from None
+        raise ValueError("The referenced file is missing. Use Relink file to locate it again.") from None
     return path
 
 
@@ -147,13 +149,21 @@ def read_materials(database, subject=None, search="", *, include_coursework=Fals
 def add_pdfs(db, profile, subject, filenames, folder=None):
     if folder is not None:
         _folder(db, subject, folder)
-    paths = [Path(name).expanduser().resolve(strict=True) for name in filenames]
-    for path in paths:
-        if path.suffix.casefold() != ".pdf" or not path.is_file():
-            raise ValueError("Choose PDF files.")
-        with path.open("rb") as file:
-            if not file.read(8).startswith(b"%PDF-"):
-                raise ValueError(f"{path.name} is not a readable PDF.")
+    paths = []
+    for name in filenames:
+        path = Path(name).expanduser()
+        if path.suffix.casefold() != ".pdf":
+            raise ValueError(f"Choose a PDF file. “{path.name}” has a different extension.")
+        try:
+            resolved = path.resolve(strict=True)
+            if not resolved.is_file():
+                raise OSError()
+            with resolved.open("rb") as file:
+                if not file.read(8).startswith(b"%PDF-"):
+                    raise ValueError(f"{path.name} is not a readable PDF.")
+        except OSError as error:
+            raise ValueError(f"Could not read “{path.name}”. Check the file location and permissions.") from error
+        paths.append(resolved)
     resources=[]
     for path in paths:
         key=save_material(db,profile,None,subject,None,path.stem,"managed",str(path),"")

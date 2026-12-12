@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 from uuid import uuid4
 
-from PySide6.QtCore import QProcess, QTimer, Qt, Signal
+from PySide6.QtCore import QProcess, QSignalBlocker, QTimer, Qt, Signal
 from PySide6.QtWidgets import (
     QInputDialog, QMessageBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QHBoxLayout, QLabel,
     QLineEdit, QPlainTextEdit, QProgressBar, QScrollArea, QPushButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
@@ -404,21 +404,33 @@ class SyllabusPage(QWidget):
             lambda _: self.subject_changed.emit(self.subject.currentData())
         )
         self.subject_title = label("", "SectionTitle")
-        controls.addWidget(self.subject_title)
+        self.subject_title.setObjectName("DetailTitle")
+        layout.addWidget(self.subject_title)
         self.paste_button = button("&Paste syllabus", self.open_paste, primary=True)
         self.import_button = button("Import outline", self.open_import)
+        self.add_content, _ = actions_menu(self, (
+            ("Add unit…", self.add_unit),
+            ("Import outline…", self.open_import),
+        ), "+ Add")
+        self.add_content.setAccessibleName("Add to this subject")
         self.subject_tools, self.subject_actions = actions_menu(self, (
-            ("Add unit", self.add_unit),
             ("View original paste", self.open_originals),
             ("Rename subject", self.rename_subject),
             ("Remove subject", self.remove_subject),
         ), "Subject actions")
         controls.addWidget(self.paste_button)
+        controls.addWidget(self.add_content)
+        self.pdf_button = button("Open subject PDFs", lambda: self.pdf_requested.emit(self.subject.currentData()))
+        controls.addWidget(self.pdf_button)
         controls.addStretch(1)
         controls.addWidget(self.subject_tools)
         layout.addLayout(controls)
-        self.empty_syllabus = label("Paste your syllabus to turn its units and topics into a checklist.")
+        self.empty_syllabus, empty = panel("No syllabus yet")
+        empty.addWidget(label("Paste your syllabus to turn its units and topics into a checklist."))
         layout.addWidget(self.empty_syllabus)
+        self.coverage_feedback = label()
+        self.coverage_feedback.hide()
+        layout.addWidget(self.coverage_feedback)
 
         summary, summary_layout = panel()
         summary_layout.setContentsMargins(14, 10, 14, 10)
@@ -438,7 +450,7 @@ class SyllabusPage(QWidget):
         self.tree.itemChanged.connect(self.toggle_covered)
         outline_layout.addWidget(self.tree, 1)
 
-        details, detail_layout = panel("Selected entry")
+        details, detail_layout = panel("Syllabus actions")
         self.selection_title = label("Select a topic", "DetailTitle")
         self.selection_hint = label("Select a topic to add it to Today.")
         detail_layout.addWidget(self.selection_title)
@@ -459,6 +471,8 @@ class SyllabusPage(QWidget):
             ("Move up", lambda: self.move(-1)),
             ("Move down", lambda: self.move(1)),
             ("Remove entry", self.archive),
+            ("Add to Today", self.add_selected_topic),
+            ("Open in FocusForge", self.open_topic_focus),
         ), "Entry actions")
         for control in (self.change, self.review, self.history, self.import_button):
             control.setParent(self)
@@ -466,14 +480,11 @@ class SyllabusPage(QWidget):
         install_row_actions(self.tree, self.more.menu(),
                             lambda item: bool(item.data(0, Qt.ItemDataRole.UserRole + 1)),
                             self.rename_node)
-        self.add_today = button("Add to Today", lambda: self.topic_requested.emit(self.selected()[0]))
+        self.add_today = button("Add to Today", self.add_selected_topic)
         detail_layout.addWidget(self.add_today)
         self.study_topic = button("Open in FocusForge", self.open_topic_focus)
         detail_layout.addWidget(self.study_topic)
         detail_layout.addWidget(self.more)
-        detail_layout.addWidget(label("PDFs", "SectionTitle"))
-        self.pdf_button = button("Open subject PDFs", lambda: self.pdf_requested.emit(self.subject.currentData()))
-        detail_layout.addWidget(self.pdf_button)
         detail_layout.addStretch()
         self.detail = ResponsiveSplit(outline, details)
         layout.addWidget(self.detail, 1)
@@ -543,7 +554,17 @@ class SyllabusPage(QWidget):
         entry = item.data(0, Qt.ItemDataRole.UserRole)
         if column == 1 and entry and entry[2]:
             state = "covered" if item.checkState(1) == Qt.CheckState.Checked else "pending"
-            self.write_requested.emit(set_coverage, (entry[0], state, uuid4().hex), None)
+            def saved(_, error):
+                if error:
+                    with QSignalBlocker(self.tree):
+                        item.setCheckState(1, Qt.CheckState.Checked if entry[1] == "covered"
+                                           else Qt.CheckState.Unchecked)
+                    self.coverage_feedback.setText(error)
+                    self.coverage_feedback.show()
+                else:
+                    self.coverage_feedback.hide()
+
+            self.write_requested.emit(set_coverage, (entry[0], state, uuid4().hex), saved)
 
     def node(self):
         item = self.tree.currentItem()
@@ -614,6 +635,8 @@ class SyllabusPage(QWidget):
             self.last_subject = None
             self.subject_search.clear()
         same_subject = selection == self.subject.currentData()
+        if not same_subject:
+            self.coverage_feedback.hide()
         previous = self.node() if same_subject else None
         expanded = {self.tree.topLevelItem(i).data(0, Qt.ItemDataRole.UserRole + 1)
                     for i in range(self.tree.topLevelItemCount()) if self.tree.topLevelItem(i).isExpanded()}
@@ -660,7 +683,7 @@ class SyllabusPage(QWidget):
                                   "Start with a subject, then paste its syllabus." if workspace is not None else
                                   "Create an academic year to keep your subjects together.")
         self.subject_title.setText(self.subject.currentText())
-        for control in (self.summary, self.detail, self.subject_title, self.paste_button, self.subject_tools):
+        for control in (self.subject_title, self.paste_button, self.add_content, self.pdf_button, self.subject_tools):
             control.setVisible(selection is not None)
         self.summary.setVisible(selection is not None and bool(units))
         self.detail.setVisible(selection is not None and bool(units))
@@ -674,12 +697,14 @@ class SyllabusPage(QWidget):
         unit_counts = {key: [0, 0] for key, _ in units}
         for key, title in units:
             item = QTreeWidgetItem([title])
+            item.setToolTip(0, title)
             self.tree.addTopLevelItem(item)
             item.setData(0, Qt.ItemDataRole.UserRole + 1, ("unit", key))
             unit_items[key] = item
         for key, unit, parent, title, coverage in topics:
             leaf = key not in containers
             item = QTreeWidgetItem([title, COVERAGE[coverage] if leaf else ""])
+            item.setToolTip(0, title)
             item.setData(0, Qt.ItemDataRole.UserRole, (key, coverage, leaf))
             item.setData(0, Qt.ItemDataRole.UserRole + 1, ("topic", key))
             (topic_items[parent] if parent is not None else unit_items[unit]).addChild(item)
@@ -693,15 +718,11 @@ class SyllabusPage(QWidget):
         for key, item in unit_items.items():
             done, count = unit_counts[key]
             item.setText(1, f"{done}/{count} · {round(done * 100 / count)}%" if count else "No topics")
-            if count:
-                progress = QWidget()
-                display = QHBoxLayout(progress)
-                display.setContentsMargins(3, 0, 8, 0)
-                display.addWidget(label(item.text(1)))
-                display.addWidget(self.progress_bar(done, count, f"{item.text(0)} coverage"), 1)
-                self.tree.setItemWidget(item, 1, progress)
             node = ("unit", key)
-            item.setExpanded(not same_subject or node not in previous_units or node in expanded)
+            if same_subject and node in previous_units:
+                item.setExpanded(node in expanded)
+            else:
+                item.setExpanded(total <= 30)
         self.tree.blockSignals(False)
         if previous:
             items = unit_items if previous[0] == "unit" else topic_items
@@ -736,9 +757,12 @@ class SyllabusPage(QWidget):
         leaf = bool(topic and topic[2])
         for control in (self.change, self.coverage, self.review):
             control.setEnabled(leaf)
-        self.selection_title.setText(item.text(0) if item else "Select a topic")
-        self.add_today.setEnabled(leaf)
-        self.study_topic.setEnabled(leaf)
+        self.selection_title.setText(item.text(0) if item else "Choose a syllabus entry")
+        for action in self.editing[-2:]:
+            action.setVisible(leaf)
+        self.add_today.setVisible(leaf)
+        self.study_topic.setVisible(leaf)
+        self.more.setVisible(node is not None)
         self.selection_hint.setText(
             "Use the Covered checkbox in the syllabus." if leaf else
             "Use Entry actions to add or edit topics." if item else
@@ -747,6 +771,10 @@ class SyllabusPage(QWidget):
         if topic:
             self.coverage.setCurrentIndex(self.coverage.findData(topic[1]))
         self.update_coverage_button()
+
+    def add_selected_topic(self):
+        if (topic := self.selected()) and topic[2]:
+            self.topic_requested.emit(topic[0])
 
     def open_topic_focus(self):
         topic = self.selected()

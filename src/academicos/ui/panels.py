@@ -140,6 +140,7 @@ class SubjectCards(QListWidget):
         item = QListWidgetItem()
         item.setData(Qt.ItemDataRole.UserRole, key)
         item.setData(Qt.ItemDataRole.UserRole + 1, title)
+        item.setToolTip(title)
         item.setData(Qt.ItemDataRole.AccessibleTextRole, f"{title}: {caption}" if caption else title)
         card = QWidget()
         card.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)

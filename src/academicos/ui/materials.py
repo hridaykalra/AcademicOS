@@ -14,7 +14,7 @@ from ..application.materials import (
     rename_subject_pdf, save_material, save_pdf_folder,
 )
 from .navigation import nav_icon
-from .panels import ResponsiveSplit, SubjectCards, actions_menu, button, label, panel, prepare_table
+from .panels import ResponsiveSplit, SubjectCards, actions_menu, button, install_row_actions, label, panel, prepare_table
 
 SOURCE_LABELS = {"managed":"Managed copy","path":"File reference","web":"Web link"}
 SOURCE_HELP = {
@@ -176,24 +176,31 @@ class MaterialsPage(QWidget):
         files_layout.addWidget(self.upload_feedback)
 
         library, library_layout = panel("Files")
-        self.tree = prepare_table(QTreeWidget(),["Name","Source"],[125])
+        self.tree = prepare_table(QTreeWidget(), ["Name", "Source"], [125], minimum=76)
         self.tree.setAccessibleName("Study materials")
         self.tree.itemActivated.connect(self.open_entry)
         self.tree.currentItemChanged.connect(self.enable_actions)
         library_layout.addWidget(self.tree,1)
 
-        info, info_layout = panel("Selected material")
-        self.title = label("Select a material","DetailTitle")
+        info, info_layout = panel()
+        self.title = label("", "SectionTitle")
         self.details = label("Open a file or link, or edit its source and tags.")
         self.open_button = button("&Open PDF", self.open_current, primary=True)
         self.relink = button("&Edit or relink",lambda:self.edit(self.selected()))
         self.relink.setParent(self)
         self.relink.hide()
         self.download_button = button("Download PDF", self.download_selected)
-        self.more, self.file_actions = actions_menu(self, (
-            ("Rename PDF", self.rename_file),
-            ("Delete file", self.remove),
+        self.more, actions = actions_menu(self, (
+            ("Open file", self.open_selected),
+            ("Download PDF", self.download_selected),
+            ("Rename PDF…", self.rename_file),
+            ("Relink file…", lambda: self.edit(self.selected())),
+            ("Delete file…", self.remove),
         ), "File actions")
+        _, self.download_action, self.rename_action, self.relink_action, _ = actions
+        install_row_actions(self.tree, self.more.menu(),
+                            lambda item: bool(item.data(0, Qt.ItemDataRole.UserRole)),
+                            self.rename_file)
         for widget in (self.title,self.details,self.open_button,self.download_button,self.more):
             info_layout.addWidget(widget)
         info_layout.addStretch()
@@ -231,6 +238,7 @@ class MaterialsPage(QWidget):
 
     def open_subject(self, subject):
         self.show_files()
+        self.upload_feedback.clear()
         self.folder = None
         self.task = None
         self.subject.blockSignals(True)
@@ -243,6 +251,7 @@ class MaterialsPage(QWidget):
         folder = item.data(0, Qt.ItemDataRole.UserRole + 1)
         if folder is not None:
             self.folder = folder
+            self.upload_feedback.clear()
             self.search.clear()
             self.render_folder()
         else:
@@ -250,6 +259,7 @@ class MaterialsPage(QWidget):
 
     def back_to_subject(self):
         self.folder = None
+        self.upload_feedback.clear()
         self.search.clear()
         self.render_folder()
 
@@ -282,7 +292,7 @@ class MaterialsPage(QWidget):
             self.write_requested.emit(remove_pdf_folder, (self.subject.currentData(), self.folder), None)
 
     def rename_file(self):
-        if row := self.selected():
+        if (row := self.selected()) and row["kind"] != "web":
             name, ok = QInputDialog.getText(self, "Rename PDF", "PDF name", text=row["title"])
             if ok:
                 self.write_requested.emit(rename_subject_pdf, (self.subject.currentData(), row["id"], name), None)
@@ -331,7 +341,9 @@ class MaterialsPage(QWidget):
         for control in (self.relink, self.more):
             control.setEnabled(row is not None)
         self.download_button.setEnabled(bool(row and row["kind"] != "web"))
-        self.file_actions[0].setEnabled(bool(row and row["kind"] != "web"))
+        self.download_action.setVisible(bool(row and row["kind"] != "web"))
+        self.rename_action.setVisible(bool(row and row["kind"] != "web"))
+        self.relink_action.setVisible(bool(row and row["kind"] == "path"))
         self.title.setText(row["title"] if row else item.text(0) if folder_selected else "")
         if row:
             linked = row["topic_title"] or row["coursework_title"] or "Subject only"
@@ -435,12 +447,14 @@ class MaterialsPage(QWidget):
                 continue
             item = QTreeWidgetItem([row["title"], location if search_subject else SOURCE_LABELS[row["kind"]]])
             item.setToolTip(1, location)
+            item.setToolTip(0, row["title"] + (".pdf" if row["kind"] == "managed" and not row["title"].casefold().endswith(".pdf") else ""))
             item.setData(0,Qt.ItemDataRole.UserRole,row)
             self.tree.addTopLevelItem(item)
             matches += 1
             if selected and row["id"] == selected["id"]:
                 self.tree.setCurrentItem(item)
         self.tree.headerItem().setText(1, "Folder" if search_subject else "Source")
+        self.tree.setFixedHeight(min(270, max(76, 42 + 26 * matches)))
         self.file_list.setVisible(matches > 0)
         task_title = dict(self.coursework).get(self.task)
         self.clear_task.setVisible(task_title is not None)

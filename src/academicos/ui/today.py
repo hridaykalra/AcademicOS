@@ -142,7 +142,7 @@ class TodayPage(QWidget):
         tasks.addLayout(checklist_header)
         self.task_hint = label()
         tasks.addWidget(self.task_hint)
-        self.tasks = prepare_table(QTreeWidget(), ["Task", "Due", "Subject"], [146, 130],
+        self.tasks = prepare_table(QTreeWidget(), ["Task", "Due", "Subject", "Unit"], [135, 136, 120],
                                    hierarchy=True, minimum=72)
         self.tasks.setAccessibleName("Today and overdue tasks")
         self.tasks.itemChanged.connect(self.mark_task)
@@ -257,7 +257,7 @@ class TodayPage(QWidget):
             self.suggestion_feedback.setText(error or f"Added {pending[1]} to Today.")
             self.suggestion_feedback.show()
 
-    def refresh(self, workspace, daily, coverage, block, focus):
+    def refresh(self, workspace, daily, coverage, block, focus, *, day=None):
         records, active = workspace
         rows, suggestions = daily
         subjects = [subject for subject in records["subject"] if subject.parent == active and not subject.archived]
@@ -300,11 +300,13 @@ class TodayPage(QWidget):
         expanded = {name: item.isExpanded() for name, item in getattr(self, "groups", {}).items()}
         self.tasks.clear()
         self.groups = {}
-        today = local_day().isoformat()
+        day = day or local_day()
+        today = day.isoformat()
+        date_label = QDate(day.year, day.month, day.day).toString("dddd, d MMMM")
         done = sum(row["done"] for row in rows)
         upcoming = sum(not row["done"] and row["due_date"] > today for row in rows)
-        self.task_hint.setText("Today and unfinished overdue tasks" if len(rows) > done + upcoming
-                               else "No open tasks for today.")
+        self.task_hint.setText(f"{date_label} · Today and overdue" if len(rows) > done + upcoming
+                               else f"{date_label} · No open tasks for today.")
         groups = {"Upcoming": upcoming, "Completed": done}
         for row in rows:
             group = "Completed" if row["done"] else "Upcoming" if row["due_date"] > today else None
@@ -316,13 +318,18 @@ class TodayPage(QWidget):
             due = "Today" if row["due_date"] == today else row["due_date"]
             if not row["done"] and row["due_date"] < today:
                 due = f"Overdue · {due}"
-            item = QTreeWidgetItem([row["title"], due, row["subject_name"] or ""])
+            subject = row["subject_name"] or ""
+            unit = row.get("unit_title") or ""
+            item = QTreeWidgetItem([row["title"], due, subject, unit])
+            item.setToolTip(0, row["title"])
+            item.setToolTip(2, subject)
+            item.setToolTip(3, unit)
             item.setData(0, Qt.ItemDataRole.UserRole, row)
             item.setCheckState(0, Qt.CheckState.Checked if row["done"] else Qt.CheckState.Unchecked)
             if row["topic_name"]:
                 unit = row.get("unit_title")
                 path = f"{unit} / {row['topic_name']}" if unit else row["topic_name"]
-                item.setToolTip(0, f"Syllabus topic: {path}")
+                item.setToolTip(0, f"{row['title']}\nSyllabus topic: {path}")
             if group:
                 self.groups[group].addChild(item)
             else:
@@ -336,7 +343,10 @@ class TodayPage(QWidget):
         self.update_actions()
         self.suggestions.clear()
         for row in suggestions:
-            item = QTreeWidgetItem([row["title"], f"{row['subject_name']} · {row['unit_title']}"])
+            context = f"{row['subject_name']} · {row['unit_title']}"
+            item = QTreeWidgetItem([row["title"], context])
+            item.setToolTip(0, row["title"])
+            item.setToolTip(1, context)
             item.setData(0, Qt.ItemDataRole.UserRole, row["id"])
             item.setSizeHint(2, QSize(108, 34))
             self.suggestions.addTopLevelItem(item)

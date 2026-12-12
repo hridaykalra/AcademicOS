@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.11.0 development build
+
+- Open PDFs directly from any subject and use its local **+ Add** menu for units and outline imports.
+- Keep long syllabi scannable with concise unit progress. Show the local checklist date and linked subjects and units on Today.
+- Restore the checkbox after a failed coverage save. Offer clearer file recovery actions and keep file actions reachable in compact windows.
+
 ## 0.10.0 development build
 
 - Show a readable year selector beside the page title in compact windows.

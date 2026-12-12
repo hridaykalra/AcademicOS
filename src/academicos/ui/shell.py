@@ -643,7 +643,7 @@ class Shell(QMainWindow):
         records,active=workspace
         if active != self.active_workspace:
             self.today.suggestion_feedback.hide()
-        self.today.refresh(workspace, daily, coverage, block, focus)
+        self.today.refresh(workspace, daily, coverage, block, focus, day=self.checklist_date)
         self.active_subjects = [row for row in records["subject"] if row.parent == active and not row.archived]
         if active != self.active_workspace:
             self.active_workspace=active

@@ -66,6 +66,7 @@ def apply_theme(app):
         QListWidget#SubjectCards {{ background: {panel}; border: none; }}
         QListWidget#SubjectCards::item {{ background: {control}; border: 1px solid {border};
             border-radius: 6px; margin: 2px 0; }}
+        QListWidget#SubjectCards::item:hover {{ border-color: {mute}; }}
         QListWidget#SubjectCards::item:selected {{ background: {selection}; border-color: {accent}; }}
         QListWidget#SubjectCards::item:focus {{ border-color: {accent}; }}
         QListWidget#NavigationList {{ background: {sidebar}; border: none; outline: none; }}
@@ -90,14 +91,14 @@ def apply_theme(app):
         QPushButton#Subtle:focus {{ border-color: {accent}; }}
         QLineEdit, QComboBox, QDateEdit, QTimeEdit, QDateTimeEdit, QSpinBox, QPlainTextEdit {{
             background: {panel}; border: 1px solid {border}; border-radius: 5px; padding: 4px 7px; }}
-        QLineEdit:focus, QComboBox:focus, QPlainTextEdit:focus {{ border-color: {accent}; }}
+        QLineEdit:focus, QComboBox:focus, QDateEdit:focus, QTimeEdit:focus, QPlainTextEdit:focus {{ border-color: {accent}; }}
         QScrollBar:vertical {{ background: {base}; width: 11px; }}
         QScrollBar::handle:vertical {{ background: {border}; min-height: 28px; border-radius: 4px; }}
         QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}
         QTreeWidget {{ background: {panel}; border: 1px solid {border}; border-radius: 5px; }}
-        QTreeWidget::indicator {{ width: 13px; height: 13px; }}
+        QTreeWidget:focus {{ border-color: {accent}; }}
         QTreeWidget::indicator:unchecked {{ border: 1px solid {mute}; border-radius: 3px; }}
-        QTreeWidget::indicator:checked {{ background: {accent}; border: 1px solid {accent}; border-radius: 3px; }}
+        QTreeWidget::item:focus {{ outline: 1px solid {accent}; }}
         QTreeWidget::item {{ padding: 4px 3px; }}
         QTreeWidget::item:selected {{ background: {selection}; color: {ink}; }}
         QHeaderView::section {{ background: {control}; color: {mute}; border: none;
