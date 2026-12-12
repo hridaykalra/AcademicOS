@@ -18,7 +18,7 @@
 
 - Reports for daily and subject-level focus, session drilldowns, coverage transitions, revision cycles, plan adherence and attendance.
 
-- The sidebar contains the workspace selector, Today, Subjects, PDFs, Study Plan, and FocusForge. Today shows the next planned block or the open focus session. The page header contains a context-sensitive **+ Add** menu.
+- The sidebar contains the workspace selector, Today, Subjects, PDFs, Assignments, Study Plan, and FocusForge. Today shows the next planned block or the open focus session. The page header contains a context-sensitive **+ Add** menu.
 
 - Workspaces are separate academic years with editable syllabus previews, stored original text, a daily checklist with up to three syllabus suggestions, topic-based coverage, and subject PDF folders.
 
@@ -27,7 +27,9 @@
 - The desktop acceptance workflow covers workspace creation, syllabus paste and corrections, task completion and explicit coverage, PDF upload and reopening, and workspace switching at 1366 × 768. Compact checks run at 800 × 600. The study workflow verifies plan preview and save, starting a block from Today, workspace switching during a session, and explicit coverage on finish.
 - The integrated build reached window shown in 580 ms in a single Wayland smoke test. An earlier foundation sample measured 63,489 KiB PSS and no measurable CPU use over five idle seconds.
 - The pure planner generated a 14-day preview for 500 synthetic leaves in roughly 0.20 s in a single sample. The database and UI were outside that measurement.
-- The 0.6.0 Arch package built with dependency checks enabled. The installed per-user Omarchy launcher opened on Wayland with a temporary profile. Clean installation and upgrades through pacman remain release checks.
+- The 0.8.0 Arch package built with dependency checks enabled. The updated Omarchy launcher opened on Wayland. On a temporary schema 11 profile, it preserved the existing academic year, advanced to schema 12, and wrote a valid pre-migration backup.
+- All 59 tests passed. Release checks included matching Subject and PDF libraries with eight subject cards, keyboard navigation into a PDF subject, distinct stored copies for identical filenames, and opening PDFs after the original files were removed.
+- Reviewed populated layouts at 1366 × 768 and 800 × 600, including a 150% font check at 800 × 600. Verified the assignment checklist across two years and restored both years, a completed study task, a completed assignment, its syllabus topic ID, a PDF folder, and the stored PDF bytes into a disposable profile.
 
 - [MVP qualification](docs/MVP_QUALIFICATION.md) records the populated-profile performance and recovery results.
 

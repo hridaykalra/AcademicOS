@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.8.0 development build
+
+- Browse PDFs using subject cards and open folders alongside files.
+- Keep a simple assignment checklist for each academic year.
+- Group planned blocks by day and keep an unsaved preview when navigating within its workspace.
+- Choose a subject or topic before starting FocusForge. Resume Add actions after workspace and subject setup.
+- Review the scope of an all-workspace backup before restoring.
+
 ## 0.7.0 development build
 
 - Browse the full subject library and open a single syllabus on demand.
