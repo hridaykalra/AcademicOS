@@ -2,11 +2,11 @@
 
 from pathlib import Path
 
-from PySide6.QtCore import QMimeDatabase, QSize, Qt, QUrl, Signal
+from PySide6.QtCore import QMimeDatabase, QTimer, Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout, QLabel,
-    QInputDialog, QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPushButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
+    QInputDialog, QLineEdit, QMessageBox, QPushButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
 from ..application.materials import (
@@ -14,7 +14,7 @@ from ..application.materials import (
     rename_subject_pdf, save_material, save_pdf_folder,
 )
 from .navigation import nav_icon
-from .panels import ResponsiveSplit, actions_menu, button, label, panel, prepare_table
+from .panels import ResponsiveSplit, SubjectCards, actions_menu, button, label, panel, prepare_table
 
 SOURCE_LABELS = {"managed":"Managed copy","path":"File reference","web":"Web link"}
 SOURCE_HELP = {
@@ -111,22 +111,12 @@ class MaterialsPage(QWidget):
         folders_layout.addWidget(self.root_hint)
         self.first_subject = button("Add your first subject", self.subject_requested.emit, primary=True)
         folders_layout.addWidget(self.first_subject, 0, Qt.AlignmentFlag.AlignLeft)
-        self.folders=QListWidget()
+        self.folders = SubjectCards(self.activate_folder)
         self.folders.setAccessibleName("Subject PDF folders")
-        self.folders.setObjectName("FolderGrid")
-        self.folders.setViewMode(QListWidget.ViewMode.IconMode)
-        self.folders.setMovement(QListWidget.Movement.Static)
-        self.folders.setResizeMode(QListWidget.ResizeMode.Adjust)
-        self.folders.setGridSize(QSize(154,76))
-        self.folders.setIconSize(QSize(28,28))
-        self.folders.itemActivated.connect(self.activate_folder)
-        self.open_folder_button=button("Open selected folder",self.open_selected_folder,primary=True)
-        self.folders.currentItemChanged.connect(
-            lambda current,_:self.open_folder_button.setEnabled(current is not None))
-        self.open_folder_button.setEnabled(False)
-        folders_layout.addWidget(self.open_folder_button,0,Qt.AlignmentFlag.AlignLeft)
-        folders_layout.addWidget(self.folders,1)
-        layout.addWidget(self.folders_panel,1)
+        folders_layout.addWidget(self.folders)
+        layout.addWidget(self.folders_panel)
+        self.root_space = QWidget()
+        layout.addWidget(self.root_space, 1)
         self.contents=QWidget()
         files_layout=QVBoxLayout(self.contents)
         files_layout.setContentsMargins(0,0,0,0)
@@ -146,23 +136,14 @@ class MaterialsPage(QWidget):
         self.add_button.setParent(self)
         self.add_button.hide()
         toolbar.addWidget(button("All subjects", self.show_folders))
-        self.back_button = button("Up to subject", self.back_to_subject)
+        self.back_button = button("", self.back_to_subject)
         toolbar.addWidget(self.back_button)
         toolbar.addStretch()
         toolbar.addWidget(self.pdf_button)
         files_layout.addLayout(toolbar)
         self.breadcrumb = label("", "SectionTitle")
         files_layout.addWidget(self.breadcrumb)
-        self.subfolder_list = QListWidget()
-        self.subfolder_list.setAccessibleName("Folders in this subject")
-        self.subfolder_list.setMaximumHeight(110)
-        self.subfolder_list.itemActivated.connect(self.open_subfolder)
-        files_layout.addWidget(self.subfolder_list)
         folder_tools = QHBoxLayout()
-        self.open_subfolder_button = button("Open folder", self.open_selected_subfolder)
-        self.subfolder_list.currentItemChanged.connect(
-            lambda *_: self.open_subfolder_button.setEnabled(self.subfolder_list.currentItem() is not None))
-        folder_tools.addWidget(self.open_subfolder_button)
         self.folder_actions, self.folder_controls = actions_menu(self, (
             ("New folder", self.new_folder),
             ("Rename folder", self.rename_folder),
@@ -179,18 +160,20 @@ class MaterialsPage(QWidget):
         context.addWidget(self.hint,1)
         context.addWidget(self.clear_task)
         files_layout.addLayout(context)
+        self.upload_feedback = label()
+        files_layout.addWidget(self.upload_feedback)
 
         library, library_layout = panel("Files")
         self.tree = prepare_table(QTreeWidget(),["Name","Source"],[125])
         self.tree.setAccessibleName("Study materials")
-        self.tree.itemActivated.connect(lambda *_:self.open_selected())
+        self.tree.itemActivated.connect(self.open_entry)
         self.tree.currentItemChanged.connect(self.enable_actions)
         library_layout.addWidget(self.tree,1)
 
         info, info_layout = panel("Selected material")
         self.title = label("Select a material","DetailTitle")
         self.details = label("Open a file or link, or edit its source and tags.")
-        self.open_button = button("&Open material",self.open_selected,primary=True)
+        self.open_button = button("&Open PDF", self.open_current, primary=True)
         self.relink = button("&Edit or relink",lambda:self.edit(self.selected()))
         self.relink.setParent(self)
         self.relink.hide()
@@ -210,11 +193,17 @@ class MaterialsPage(QWidget):
         self.folder=None
         self.task=None
         self.contents.hide()
+        self.upload_feedback.clear()
         self.folders_panel.show()
+        self.root_space.show()
+        if self.folders.currentItem():
+            self.folders.setFocus()
+            self.folders.scrollToItem(self.folders.currentItem())
 
     def show_files(self):
         self.folder_mode=False
         self.folders_panel.hide()
+        self.root_space.hide()
         self.contents.show()
 
     def activate_folder(self,item):
@@ -230,13 +219,13 @@ class MaterialsPage(QWidget):
         self.search.clear()
         self.load_requested.emit(subject, "")
 
-    def open_selected_subfolder(self):
-        if item := self.subfolder_list.currentItem():
-            self.open_subfolder(item)
-
-    def open_subfolder(self, item):
-        self.folder = item.data(Qt.ItemDataRole.UserRole)
-        self.render_folder()
+    def open_entry(self, item, _column):
+        folder = item.data(0, Qt.ItemDataRole.UserRole + 1)
+        if folder is not None:
+            self.folder = folder
+            self.render_folder()
+        else:
+            self.open_selected()
 
     def back_to_subject(self):
         self.folder = None
@@ -287,20 +276,21 @@ class MaterialsPage(QWidget):
                     target += ".pdf"
                 self.download_requested.emit(row, target)
 
-    def open_selected_folder(self):
-        item=self.folders.currentItem()
-        if item:
-            self.activate_folder(item)
-
     def choose_pdfs(self):
         subject=self.subject.currentData()
         if subject is None:
             return
-        files,_=QFileDialog.getOpenFileNames(self,"Add PDFs to this subject","","PDF files (*.pdf)")
+        destination = self.subject.currentText()
+        if self.folder is not None:
+            destination += f" / {dict(self.subfolders)[self.folder]}"
+        files, _ = QFileDialog.getOpenFileNames(self, f"Add PDFs to {destination}", "", "PDF files (*.pdf)")
         if files:
-            def uploaded(_, error):
+            self.upload_feedback.setText(f"Adding PDFs to {destination}…")
+            def uploaded(resources, error):
                 if error:
-                    QMessageBox.warning(self, "Upload failed", error)
+                    self.upload_feedback.setText(f"Upload failed. {error}")
+                else:
+                    self.upload_feedback.setText(f"Added {len(resources)} PDF(s) to {destination}.")
             self.write_requested.emit(add_pdfs, (self.profile, subject, files, self.folder), uploaded)
 
     def selected(self):
@@ -311,7 +301,11 @@ class MaterialsPage(QWidget):
         row = self.selected()
         self.add_button.setEnabled(self.subject.currentData() is not None)
         self.pdf_button.setEnabled(self.subject.currentData() is not None)
-        for control in (self.open_button,self.relink,self.more):
+        item = self.tree.currentItem()
+        folder_selected = item is not None and item.data(0, Qt.ItemDataRole.UserRole + 1) is not None
+        self.open_button.setEnabled(row is not None or folder_selected)
+        self.open_button.setText("Open folder" if folder_selected else "Open PDF")
+        for control in (self.relink, self.more):
             control.setEnabled(row is not None)
         self.download_button.setEnabled(bool(row and row["kind"] != "web"))
         self.file_actions[0].setEnabled(bool(row and row["kind"] != "web"))
@@ -325,7 +319,7 @@ class MaterialsPage(QWidget):
                 detail += f"\nTags · {row['tags']}"
             self.details.setText(detail)
         else:
-            self.details.setText("Open a file or link, or edit its source and tags.")
+            self.details.setText("Open this folder to see its PDFs." if folder_selected else "Select a file or folder.")
 
     def load(self):
         self.load_requested.emit(self.subject.currentData(),"")
@@ -347,16 +341,21 @@ class MaterialsPage(QWidget):
             self.subject.addItem(name,key)
         self.subject.setCurrentIndex(self.subject.findData(subject))
         self.subject.blockSignals(False)
+        previous = self.folders.currentItem()
+        focus_key = subject if not self.folder_mode else (
+            previous.data(Qt.ItemDataRole.UserRole) if previous else None
+        )
         self.folders.clear()
         self.first_subject.setVisible(not subjects)
         self.root_hint.setText("Open a subject to find its PDFs." if subjects else
                                "Add a subject to organize its PDFs.")
         self.folders.setVisible(bool(subjects))
-        self.open_folder_button.setVisible(bool(subjects))
-        for key,name,_ in subjects:
-            item=QListWidgetItem(nav_icon("workspace","#82b4a4",28),name)
-            item.setData(Qt.ItemDataRole.UserRole,key)
-            self.folders.addItem(item)
+        for key, name, _ in subjects:
+            item = self.folders.add_card(key, name, "Open PDFs")
+            if key == focus_key:
+                self.folders.setCurrentItem(item)
+        self.folders.fit()
+        QTimer.singleShot(0, self.folders.fit)
         self.folders_panel.setVisible(self.folder_mode)
         self.contents.setVisible(not self.folder_mode)
         if self.task not in {key for key,_ in self.coursework}:
@@ -368,16 +367,8 @@ class MaterialsPage(QWidget):
         names = dict(self.subfolders)
         if self.folder not in names:
             self.folder = None
-        self.subfolder_list.clear()
-        for key, name in self.subfolders:
-            item = QListWidgetItem(nav_icon("workspace", "#82b4a4"), name)
-            item.setData(Qt.ItemDataRole.UserRole, key)
-            self.subfolder_list.addItem(item)
-        browse_folders = self.folder is None and bool(names)
-        self.subfolder_list.setVisible(browse_folders)
-        self.open_subfolder_button.setVisible(browse_folders)
-        self.open_subfolder_button.setEnabled(False)
         self.back_button.setVisible(self.folder is not None)
+        self.back_button.setText(self.subject.currentText())
         self.folder_controls[1].setVisible(self.folder is not None)
         self.folder_controls[2].setVisible(self.folder is not None)
         breadcrumb = f"PDFs / {self.subject.currentText()}"
@@ -391,6 +382,14 @@ class MaterialsPage(QWidget):
         search = self.search.text().strip().casefold()
         matches = 0
         self.tree.clear()
+        if self.folder is None and self.task is None:
+            for key, name in self.subfolders:
+                if not search or search in name.casefold():
+                    folder_item = QTreeWidgetItem([name, "Folder"])
+                    folder_item.setIcon(0, nav_icon("workspace", "#82b4a4"))
+                    folder_item.setData(0, Qt.ItemDataRole.UserRole + 1, key)
+                    self.tree.addTopLevelItem(folder_item)
+                    matches += 1
         for row in self.rows:
             linked = row["topic_title"] or row["coursework_title"] or ""
             if self.task is None and row["pdf_folder"] != self.folder:
@@ -444,6 +443,10 @@ class MaterialsPage(QWidget):
                 "Remove this entry from AcademicOS? The original file will be kept."
                 ) == QMessageBox.StandardButton.Yes:
             self.write_requested.emit(remove_subject_pdf, (self.subject.currentData(), row["id"], row["pdf_folder"]), None)
+
+    def open_current(self):
+        if item := self.tree.currentItem():
+            self.open_entry(item, 0)
 
     def open_selected(self):
         row = self.selected()

@@ -107,7 +107,7 @@ class TodayPage(QWidget):
         self.primary = button("Create workspace", self.primary_action, primary=True)
         self.options, self.workspace_actions = actions_menu(self, (
             ("Rename workspace", self.rename_workspace.emit),
-            ("Backup & data", self.backup_requested.emit),
+            ("Back up all workspaces", self.backup_requested.emit),
         ), "Workspace options")
         toolbar.addWidget(self.primary)
         toolbar.addStretch()

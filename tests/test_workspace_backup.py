@@ -80,6 +80,47 @@ class WorkspaceTests(unittest.TestCase):
         write(select_semester,year1)
         self.assertEqual(read_syllabus(self.database,active_only=True)[1],first)
 
+    def test_full_profile_restore_keeps_two_years_and_study_data(self):
+        from datetime import date
+        from academicos.application.assignments import check_assignment, read_assignments, save_assignment
+        from academicos.application.materials import add_pdfs, read_pdf_folders, save_pdf_folder
+        from academicos.application.tasks import add_topic_task, change_task_state, read_tasks
+
+        write = self.workspace.write
+        first = write(create_workspace, "First", "2026-01-01", "2027-01-01")
+        second = write(create_workspace, "Second", "2027-01-01", "2028-01-01")
+        subject = write(save_record, "subject", Record(0, "Optics", first, False))
+        write(accept_outline, subject, "Waves\n  Refraction", "waves")
+        topic = read_syllabus(self.database, subject)[3][0][0]
+        day = date(2026, 4, 1)
+        task = write(add_topic_task, first, topic, day.isoformat())
+        write(change_task_state, first, task, True)
+        write(save_assignment, second, None, "Read chapter five")
+        assignment = read_assignments(self.database, second)[0]["id"]
+        write(check_assignment, second, assignment, True)
+        folder = write(save_pdf_folder, subject, "Notes")
+        pdf = self.profile / "Refraction.pdf"
+        payload = b"%PDF-1.4\nAcademicOS backup fixture\n%%EOF"
+        pdf.write_bytes(payload)
+        write(add_pdfs, self.profile, subject, [pdf], folder)
+        archive = self.profile / "all-workspaces.zip"
+        export_profile(self.database, archive)
+
+        restored_profile = self.profile / "restored-profile"
+        restored_profile.mkdir()
+        staged = restored_profile / "staged.sqlite3"
+        counts = stage_restore(archive, staged)
+        self.assertEqual((counts["semester"], counts["assignment"], counts["daily_task"], counts["pdf_folder"]),
+                         (2, 1, 1, 1))
+        restored = activate_restore(restored_profile, staged)
+        self.assertEqual(read_syllabus(restored, subject)[3][0][0], topic)
+        self.assertEqual(read_tasks(restored, first, day)[0][0]["done"], 1)
+        self.assertEqual(read_pdf_folders(restored, subject), [(folder, "Notes")])
+        row = read_materials(restored, subject)[3][0]
+        self.assertEqual(material_target(restored_profile, row).read_bytes(), payload)
+        self.assertEqual(read_assignments(restored, first), [])
+        self.assertEqual(read_assignments(restored, second), [{"id": assignment, "title": "Read chapter five", "done": 1}])
+
     def test_backup_round_trip_preserves_ids_and_retains_previous_file(self):
         self.populate()
         before = self.workspace.snapshot()

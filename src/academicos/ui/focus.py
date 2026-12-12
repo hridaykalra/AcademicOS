@@ -110,10 +110,13 @@ class FocusPage(QWidget):
         self.elapsed=QLabel()
         self.elapsed.setObjectName("HeroDetail")
         timer_layout.addWidget(self.elapsed)
-        actions=QHBoxLayout()
+        self.timer_actions = actions = QHBoxLayout()
         self.primary = QPushButton()
         self.primary.setObjectName("Primary")
         self.primary.clicked.connect(self.toggle)
+        self.setup_actions = QHBoxLayout()
+        self.setup_actions.addStretch()
+        setup.addLayout(self.setup_actions)
         self.finish_button = button("&Finish", self.finish_session)
         self.session_menu, (self.interrupt, self.discard) = actions_menu(self, (
             ("Pause for an interruption", lambda: self.pause("Interruption")),
@@ -125,6 +128,7 @@ class FocusPage(QWidget):
             actions.addWidget(control)
         actions.addStretch()
         timer_layout.addLayout(actions)
+        self.timer_panel = timer_panel
         layout.addWidget(timer_panel)
         layout.addWidget(self.setup_panel)
 
@@ -215,9 +219,13 @@ class FocusPage(QWidget):
         can_start = self.active is None and self.subject.count() > 0
         other_session = self.active is not None and not self.session_here
         ready = can_start or self.session_here
+        target = self.setup_actions if can_start else self.timer_actions
+        if target.indexOf(self.primary) < 0:
+            target.insertWidget(0, self.primary)
         self.setup_panel.setVisible(can_start)
-        self.timer_label.setVisible(ready)
-        self.clock.setVisible(ready)
+        self.timer_label.setVisible(self.session_here)
+        self.clock.setVisible(self.session_here)
+        self.timer_panel.setVisible(not can_start)
         self.primary.setVisible(ready)
         self.primary.setText("&Pause" if running else "&Resume" if self.session_here else "&Start focus session")
         self.primary.setEnabled(ready)

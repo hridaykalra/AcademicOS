@@ -172,7 +172,8 @@ class WorkspacePage(QWidget):
         self.add_buttons["course"].setObjectName("Primary")
         self.update_actions()
 
-    def create_year(self):
+    def create_year(self, *, submit=None):
+        submit = submit or self.write_requested.emit
         dialog=YearDialog(self)
         def saved(_,error):
             if error:
@@ -181,16 +182,16 @@ class WorkspacePage(QWidget):
             else:
                 dialog.deleteLater()
         dialog.accepted.connect(
-            lambda:self.write_requested.emit(create_workspace,dialog.values(),saved)
+            lambda:submit(create_workspace,dialog.values(),saved)
         )
         dialog.rejected.connect(dialog.deleteLater)
         dialog.open()
 
-    def add_subject(self):
+    def add_subject(self, *, submit=None):
         if self.active is None:
             self.create_year()
             return
-        self.open_editor("subject",Record(0,"",self.active,False),simple=True)
+        self.open_editor("subject",Record(0,"",self.active,False),simple=True, submit=submit)
 
     def year_selection(self,current,_):
         self.use_year.setEnabled(bool(current and current.data(0,Qt.ItemDataRole.UserRole)!=self.active))
@@ -302,7 +303,8 @@ class WorkspacePage(QWidget):
     def edit(self):
         self.open_editor(*self.current())
 
-    def open_editor(self, kind, record, *, simple=False):
+    def open_editor(self, kind, record, *, simple=False, submit=None):
+        submit = submit or self.write_requested.emit
         dialog = RecordDialog(kind, record, self, simple=simple)
         def accepted():
             try:
@@ -317,7 +319,7 @@ class WorkspacePage(QWidget):
                     dialog.open()
                 else:
                     dialog.deleteLater()
-            self.write_requested.emit(save_record, (kind, value), complete)
+            submit(save_record, (kind, value), complete)
         dialog.accepted.connect(accepted)
         dialog.rejected.connect(dialog.deleteLater)
         dialog.open()

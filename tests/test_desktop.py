@@ -130,7 +130,7 @@ class DesktopTests(unittest.TestCase):
                 shell.navigation.setCurrentWidget(shell.materials)
                 self.wait_for(lambda:shell.navigation.isEnabled() and shell.materials.folders.count()==1)
                 shell.materials.folders.setCurrentRow(0)
-                shell.materials.open_folder_button.click()
+                shell.materials.folders.itemClicked.emit(shell.materials.folders.currentItem())
                 self.wait_for(shell.navigation.isEnabled)
                 shell.materials.add_button.click()
                 material = shell.materials.findChild(MaterialDialog)
@@ -316,13 +316,13 @@ class DesktopTests(unittest.TestCase):
                 self.assertEqual(shell.size().toTuple(), (1366, 768))
                 navigation = shell.navigation
                 self.assertEqual([navigation.list.item(i).text() for i in range(navigation.list.count())],
-                                 ["Today", "Subjects", "PDFs", "Study Plan", "FocusForge"])
+                                 ["Today", "Subjects", "PDFs", "Assignments", "Study Plan", "FocusForge"])
                 self.assertIs(navigation.period.parentWidget(), navigation.sidebar)
                 self.assertFalse(navigation.sidebar.isAncestorOf(navigation.add_control))
                 self.assertFalse(navigation.add_control.visibleRegion().isEmpty())
                 actions = {action.text(): action for action in navigation.add_menu.actions()}
                 self.assertEqual(list(actions), ["New workspace", "New subject", "Add syllabus", "New task",
-                                                 "Upload PDFs", "New folder", "Add exam"])
+                                                 "New assignment", "Upload PDFs", "New folder", "Add exam"])
                 navigation.add_menu.aboutToShow.emit()
                 self.assertFalse(actions["New folder"].isVisible())
                 first = create_workspace("2026–2027")
@@ -445,11 +445,12 @@ class DesktopTests(unittest.TestCase):
                 shell.navigation.setCurrentWidget(shell.materials)
                 self.wait_for(lambda: shell.navigation.isEnabled() and shell.materials.folders.count() == 1)
                 shell.materials.folders.setCurrentRow(0)
-                shell.materials.open_folder_button.click()
-                self.wait_for(lambda: shell.navigation.isEnabled() and shell.materials.subfolder_list.count() == 1)
-                self.assertEqual(shell.materials.tree.topLevelItemCount(), 0)
-                shell.materials.subfolder_list.setCurrentRow(0)
-                shell.materials.open_subfolder_button.click()
+                shell.materials.folders.itemClicked.emit(shell.materials.folders.currentItem())
+                self.wait_for(lambda: shell.navigation.isEnabled() and shell.materials.tree.topLevelItemCount() == 1)
+                folder = shell.materials.tree.topLevelItem(0)
+                self.assertEqual((folder.text(0), folder.text(1)), ("Notes", "Folder"))
+                shell.materials.tree.setCurrentItem(folder)
+                shell.materials.open_button.click()
                 self.assertEqual(shell.materials.tree.topLevelItemCount(), 2)
                 shell.materials.tree.setCurrentItem(shell.materials.tree.topLevelItem(0))
                 with patch("academicos.ui.materials.QDesktopServices.openUrl", return_value=True) as opened:
@@ -496,6 +497,51 @@ class DesktopTests(unittest.TestCase):
                 self.wait_for(shell.navigation.isEnabled)
                 shell.close()
 
+    def test_add_pdf_setup_and_workspace_assignment_checklist(self):
+        from academicos.application.assignments import read_assignments
+        from academicos.application.workspace import create_workspace
+
+        with TemporaryDirectory() as directory:
+            profile = Path(directory)
+            database = profile / "academic.sqlite3"
+            initialize(database)
+            shell = Shell(profile, database)
+            shell.show()
+            try:
+                self.wait_for(shell.navigation.isEnabled)
+                with patch.object(QFileDialog, "getOpenFileNames", return_value=([], "")) as upload:
+                    shell.add_pdf()
+                    self.wait_for(lambda: shell.editor.findChild(YearDialog) is not None)
+                    year_dialog = shell.editor.findChild(YearDialog)
+                    year_dialog.name.setText("First year")
+                    year_dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Save).click()
+                    self.wait_for(lambda: shell.editor.findChild(RecordDialog) is not None)
+                    subject_dialog = shell.editor.findChild(RecordDialog)
+                    subject_dialog.name.setText("Optics")
+                    subject_dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Save).click()
+                    self.wait_for(lambda: shell.navigation.isEnabled() and upload.called)
+                    self.assertIn("Optics", upload.call_args.args[1])
+                    self.assertEqual(shell.materials.tree.topLevelItemCount(), 0)
+                first = shell.active_workspace
+                shell.add_assignment()
+                self.wait_for(shell.navigation.isEnabled)
+                page = shell.assignments
+                page.title.setText("Finish optics report")
+                page.save_button.click()
+                self.wait_for(lambda: shell.navigation.isEnabled() and page.list.topLevelItemCount() == 1)
+                page.list.topLevelItem(0).setCheckState(0, Qt.CheckState.Checked)
+                self.wait_for(lambda: shell.navigation.isEnabled() and read_assignments(database, first)[0]["done"] == 1)
+                second = shell.workspace.write(create_workspace, "Second year", "2026-01-01", "2027-01-01")
+                shell.switch_workspace(second)
+                self.wait_for(lambda: shell.navigation.isEnabled() and page.workspace == second)
+                self.assertEqual(page.list.topLevelItemCount(), 0)
+                shell.switch_workspace(first)
+                self.wait_for(lambda: shell.navigation.isEnabled() and page.workspace == first)
+                self.assertEqual(page.list.topLevelItem(0).checkState(0), Qt.CheckState.Checked)
+            finally:
+                self.wait_for(shell.navigation.isEnabled)
+                shell.close()
+
     def test_study_plan_hands_off_to_focusforge_and_stays_workspace_scoped(self):
         from datetime import timedelta
 
@@ -538,6 +584,7 @@ class DesktopTests(unittest.TestCase):
                 shell.navigation.add_menu.aboutToShow.emit()
                 self.assertTrue(shell.new_exam.isVisible())
                 shell.new_exam.trigger()
+                self.wait_for(lambda: any(dialog.isVisible() for dialog in shell.plan.findChildren(ExamDialog)))
                 exam = next(dialog for dialog in shell.plan.findChildren(ExamDialog) if dialog.isVisible())
                 exam.title.setText("Mechanics assessment")
                 exam.day.setDate(exam.day.date().addDays(5))
@@ -548,6 +595,13 @@ class DesktopTests(unittest.TestCase):
                               and shell.plan.save_button.isVisible())
                 self.assertIn("proposed blocks", shell.plan.message.text())
                 self.assertTrue(shell.plan.preview.allocations)
+                preview = shell.plan.preview
+                shell.navigation.setCurrentWidget(shell.today)
+                self.wait_for(shell.navigation.isEnabled)
+                shell.navigation.setCurrentWidget(shell.plan)
+                self.wait_for(shell.navigation.isEnabled)
+                self.assertIs(shell.plan.preview, preview)
+                self.assertTrue(shell.plan.cancel_button.isVisible())
                 with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
                     shell.plan.save_button.click()
                     self.wait_for(lambda: shell.navigation.isEnabled() and shell.plan.start_button.isVisible())

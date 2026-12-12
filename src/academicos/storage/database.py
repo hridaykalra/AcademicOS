@@ -325,6 +325,14 @@ MIGRATIONS = (
         "ALTER TABLE resource_link ADD COLUMN pdf_folder INTEGER REFERENCES pdf_folder(id)",
         "CREATE INDEX resource_links_by_folder ON resource_link(pdf_folder)",
     )),
+    Migration(12, (
+        """CREATE TABLE assignment (
+            id INTEGER PRIMARY KEY, semester INTEGER NOT NULL REFERENCES semester(id),
+            title TEXT NOT NULL CHECK (trim(title) <> ''),
+            done INTEGER NOT NULL DEFAULT 0 CHECK (done IN (0,1))
+        )""",
+        "CREATE INDEX assignment_by_workspace ON assignment(semester,done,id)",
+    )),
 )
 
 

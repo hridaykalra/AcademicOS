@@ -6,10 +6,10 @@ import sys
 from pathlib import Path
 from uuid import uuid4
 
-from PySide6.QtCore import QProcess, QSize, QTimer, Qt, Signal
+from PySide6.QtCore import QProcess, QTimer, Qt, Signal
 from PySide6.QtWidgets import (
     QInputDialog, QMessageBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QHBoxLayout, QLabel,
-    QLineEdit, QListWidget, QListWidgetItem, QPlainTextEdit, QProgressBar, QScrollArea, QPushButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
+    QLineEdit, QPlainTextEdit, QProgressBar, QScrollArea, QPushButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
 from ..application.syllabus import (
@@ -20,7 +20,7 @@ from ..application.workspace import archive_record, rename_subject
 from ..domain.outline import draft_pasted_syllabus, parse_outline, split_topic_text
 
 
-from .panels import ResponsiveSplit, actions_menu, button, install_row_actions, label, panel, prepare_table
+from .panels import ResponsiveSplit, SubjectCards, actions_menu, button, install_row_actions, label, panel, prepare_table
 
 
 COVERAGE = {"pending": "Not started", "active": "Studying", "covered": "Covered"}
@@ -371,18 +371,8 @@ class SyllabusPage(QWidget):
         layout = QVBoxLayout(self)
         self.last_subject = None
         self.library, shelf_layout = panel()
-        self.cards = QListWidget()
-        self.cards.setObjectName("SubjectCards")
+        self.cards = SubjectCards(self.choose_subject)
         self.cards.setAccessibleName("Subjects and syllabus coverage")
-        self.cards.setViewMode(QListWidget.ViewMode.IconMode)
-        self.cards.setMovement(QListWidget.Movement.Static)
-        self.cards.setResizeMode(QListWidget.ResizeMode.Adjust)
-        self.cards.setWrapping(True)
-        self.cards.setWordWrap(True)
-        self.cards.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.cards.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.cards.itemClicked.connect(self.choose_subject)
-        self.cards.itemActivated.connect(self.choose_subject)
         shelf_layout.addWidget(self.cards)
         self.first_subject = button("Add your first subject", self.subject_requested.emit, primary=True)
         shelf_layout.addWidget(self.first_subject, 0, Qt.AlignmentFlag.AlignLeft)
@@ -424,7 +414,7 @@ class SyllabusPage(QWidget):
         layout.addWidget(summary)
 
         outline, outline_layout = panel("Syllabus")
-        self.tree = prepare_table(QTreeWidget(), ["Unit or topic", "Covered / progress", "Progress bar"], [145, 100], hierarchy=True)
+        self.tree = prepare_table(QTreeWidget(), ["Unit or topic", "Covered / progress"], [164], hierarchy=True)
         self.tree.setAccessibleName("Syllabus hierarchy")
         self.tree.currentItemChanged.connect(self.sync_actions)
         self.tree.itemChanged.connect(self.toggle_covered)
@@ -484,18 +474,6 @@ class SyllabusPage(QWidget):
 
     def choose_subject(self, item):
         self.subject_changed.emit(item.data(Qt.ItemDataRole.UserRole))
-
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        self.layout_cards()
-
-    def layout_cards(self):
-        width = max(1, self.cards.viewport().width() - 2)
-        columns = max(1, width // 255)
-        self.cards.setGridSize(QSize(width // columns, 88))
-        for index in range(self.cards.count()):
-            self.cards.item(index).setSizeHint(QSize(max(1, width // columns - 8), 80))
-        self.cards.setFixedHeight(88 * ((self.cards.count() + columns - 1) // columns) + 4)
 
     def add_unit(self):
         title, ok = QInputDialog.getText(self, "Add unit", "Unit name")
@@ -630,26 +608,13 @@ class SyllabusPage(QWidget):
         self.cards.clear()
         for key, name, total, covered in coverages:
             caption = f"{covered} of {total} topics covered · {round(covered * 100 / total)}%" if total else "Add syllabus"
-            item = QListWidgetItem()
-            item.setData(Qt.ItemDataRole.UserRole, key)
-            item.setData(Qt.ItemDataRole.AccessibleTextRole, f"{name}: {caption}")
-            item.setSizeHint(QSize(0, 47))
-            card = QWidget()
-            card_layout = QVBoxLayout(card)
-            card_layout.setContentsMargins(9, 3, 9, 3)
-            card_layout.setSpacing(2)
-            card.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-            card_layout.addWidget(label(name, "SectionTitle"))
-            card_layout.addWidget(label(caption))
-            if total:
-                card_layout.addWidget(self.progress_bar(covered, total, f"{name} syllabus coverage"))
-            self.cards.addItem(item)
-            self.cards.setItemWidget(item, card)
+            meter = self.progress_bar(covered, total, f"{name} syllabus coverage") if total else None
+            item = self.cards.add_card(key, name, caption, meter)
             if key == self.last_subject:
                 self.cards.setCurrentItem(item)
         self.cards.blockSignals(False)
-        self.layout_cards()
-        QTimer.singleShot(0, self.layout_cards)
+        self.cards.fit()
+        QTimer.singleShot(0, self.cards.fit)
         if selection is None and self.cards.currentItem():
             self.cards.setFocus()
             anchor = self.cards.currentItem()
@@ -693,7 +658,12 @@ class SyllabusPage(QWidget):
             done, count = unit_counts[key]
             item.setText(1, f"{done}/{count} · {round(done * 100 / count)}%" if count else "No topics")
             if count:
-                self.tree.setItemWidget(item, 2, self.progress_bar(done, count, f"{item.text(0)} coverage"))
+                progress = QWidget()
+                display = QHBoxLayout(progress)
+                display.setContentsMargins(3, 0, 8, 0)
+                display.addWidget(label(item.text(1)))
+                display.addWidget(self.progress_bar(done, count, f"{item.text(0)} coverage"), 1)
+                self.tree.setItemWidget(item, 1, progress)
             node = ("unit", key)
             item.setExpanded(not same_subject or node not in previous_units or node in expanded)
         self.tree.blockSignals(False)

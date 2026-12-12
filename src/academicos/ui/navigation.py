@@ -97,7 +97,6 @@ class Navigation(QWidget):
         self.period.activated.connect(self._select_period)
         rail.addWidget(self.period)
         rail.addWidget(self.list,1)
-        self.set_periods([],None)
         outer.addWidget(self.sidebar)
 
         main=QVBoxLayout()
@@ -108,6 +107,13 @@ class Navigation(QWidget):
         self.page_title=QLabel()
         self.page_title.setObjectName("PageTitle")
         header.addWidget(self.page_title,1)
+        self.header_workspace = QLabel()
+        self.header_workspace.setObjectName("Muted")
+        self.header_workspace.setWordWrap(True)
+        self.header_workspace.setMaximumWidth(225)
+        self.header_workspace.hide()
+        header.addWidget(self.header_workspace)
+        header.addSpacing(8)
         self.add_control=QPushButton("+ Add")
         self.add_control.setObjectName("Primary")
         self.add_menu=QMenu(self.add_control)
@@ -117,6 +123,7 @@ class Navigation(QWidget):
         main.addWidget(self.stack,1)
         outer.addLayout(main,1)
         self.stack.currentChanged.connect(self._page_changed)
+        self.set_periods([],None)
 
     def _page_changed(self,index):
         self.page_title.setText(self.entries[index][2])
@@ -170,6 +177,7 @@ class Navigation(QWidget):
         index=self.period.findData(active)
         self.period.setCurrentIndex(max(0,index))
         self.period.setToolTip(self.period.currentText())
+        self.header_workspace.setText(self.period.currentText())
         self.period.setEnabled(bool(periods))
         self.period.blockSignals(False)
 
@@ -203,5 +211,6 @@ class Navigation(QWidget):
         self.sidebar.setFixedWidth(72 if compact else 218)
         self.brand.setVisible(not compact)
         self.period_label.setVisible(not compact)
+        self.header_workspace.setVisible(compact)
         for _,item,title in self.entries:
             item.setText("" if compact else title)

@@ -1,8 +1,8 @@
 """Shared presentation for structured pages and their contextual actions."""
 
-from PySide6.QtCore import QEvent, QObject, Qt
+from PySide6.QtCore import QEvent, QObject, QSize, Qt
 from PySide6.QtWidgets import (
-    QBoxLayout, QFrame, QHeaderView, QLabel, QMenu, QPushButton, QSizePolicy, QVBoxLayout,
+    QBoxLayout, QFrame, QHeaderView, QLabel, QListWidget, QListWidgetItem, QMenu, QPushButton, QSizePolicy, QVBoxLayout, QWidget,
 )
 
 
@@ -120,3 +120,49 @@ def install_row_actions(tree, menu, is_row, edit):
     tree.row_keys = RowKeys(tree)
     tree.installEventFilter(tree.row_keys)
     tree.viewport().installEventFilter(tree.row_keys)
+
+
+class SubjectCards(QListWidget):
+    def __init__(self, activate):
+        super().__init__()
+        self.setObjectName("SubjectCards")
+        self.setViewMode(self.ViewMode.IconMode)
+        self.setMovement(self.Movement.Static)
+        self.setResizeMode(self.ResizeMode.Adjust)
+        self.setWrapping(True)
+        self.setWordWrap(True)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.itemClicked.connect(activate)
+        self.itemActivated.connect(activate)
+
+    def add_card(self, key, title, caption="", meter=None):
+        item = QListWidgetItem()
+        item.setData(Qt.ItemDataRole.UserRole, key)
+        item.setData(Qt.ItemDataRole.AccessibleTextRole, f"{title}: {caption}" if caption else title)
+        card = QWidget()
+        card.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        content = QVBoxLayout(card)
+        content.setContentsMargins(9, 3, 9, 3)
+        content.setSpacing(2)
+        content.addWidget(label(title, "SectionTitle"))
+        if caption:
+            content.addWidget(label(caption))
+        if meter is not None:
+            content.addWidget(meter)
+        self.addItem(item)
+        self.setItemWidget(item, card)
+        return item
+
+    def fit(self):
+        width = max(1, self.viewport().width() - 2)
+        columns = max(1, width // 255)
+        self.setGridSize(QSize(width // columns, 88))
+        for index in range(self.count()):
+            self.item(index).setSizeHint(QSize(max(1, width // columns - 8), 80))
+        self.setFixedHeight(88 * ((self.count() + columns - 1) // columns) + 4)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if event.oldSize().width() != event.size().width():
+            self.fit()
