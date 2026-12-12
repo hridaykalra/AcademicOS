@@ -4,7 +4,7 @@ from datetime import date
 
 from PySide6.QtCore import QDate, Qt, Signal
 from PySide6.QtWidgets import (
-    QDateEdit, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QLabel,
+    QDateEdit, QDialog, QDialogButtonBox, QFormLayout, QGridLayout, QHBoxLayout, QLabel,
     QLineEdit, QPushButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
@@ -75,16 +75,17 @@ class WorkspacePage(QWidget):
         super().__init__()
         layout = QVBoxLayout(self)
         self.tree = QTreeWidget()
+        self.tree.setAccessibleName("Academic workspace hierarchy")
         self.tree.setHeaderLabels(["Academic structure", "Dates / status"])
         self.tree.setColumnWidth(0, 270)
         self.tree.currentItemChanged.connect(self.update_actions)
         layout.addWidget(self.tree)
-        buttons = QHBoxLayout()
+        buttons = QGridLayout()
         self.add_buttons = {}
-        for kind, name in LABELS.items():
+        for index, (kind, name) in enumerate(LABELS.items()):
             button = QPushButton("Add " + name.lower())
             button.clicked.connect(lambda checked=False, target=kind: self.add(target))
-            buttons.addWidget(button)
+            buttons.addWidget(button, index // 2, index % 2)
             self.add_buttons[kind] = button
         layout.addLayout(buttons)
         actions = QHBoxLayout()

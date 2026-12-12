@@ -1,6 +1,7 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 from zipfile import ZipFile
 
 from academicos.application.syllabus import (
@@ -113,6 +114,33 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(read_syllabus(self.database, subject)[3][-1][-1], "pending")
         self.assertEqual([row[1] for row in topic_history(self.database, light[0])],
                          ["pending", "covered"])
+
+    def test_export_rejects_a_live_database_destination(self):
+        before = self.database.read_bytes()
+        with self.assertRaises(ValueError):
+            export_profile(self.database, self.database)
+        self.assertEqual(self.database.read_bytes(), before)
+
+    def test_failed_profile_pointer_swap_preserves_old_workspace(self):
+        self.populate()
+        before = self.workspace.snapshot()
+        archive = self.profile / "backup.zip"
+        export_profile(self.database, archive)
+        staged = self.profile / "staged.sqlite3"
+        stage_restore(archive, staged)
+        import os
+        replace = os.replace
+
+        def fail_on_pointer(source, target):
+            if target == self.profile / "CURRENT":
+                raise OSError("simulated pointer failure")
+            return replace(source, target)
+
+        with patch("academicos.storage.backup.os.replace", side_effect=fail_on_pointer):
+            with self.assertRaisesRegex(OSError, "pointer failure"):
+                activate_restore(self.profile, staged)
+        self.assertEqual(active_database(self.profile), self.database)
+        self.assertEqual(Workspace(self.database).snapshot(), before)
 
     def test_unexpected_archive_member_never_changes_current_profile(self):
         archive = self.profile / "untrusted.zip"

@@ -387,3 +387,13 @@ def next_block_expiry(database):
         return db.execute("""SELECT min(b.end_utc) FROM plan_block b
             JOIN plan_member m ON b.id=m.plan_block JOIN study_plan p ON m.study_plan=p.id
             WHERE p.state='current' AND b.status='scheduled'""").fetchone()[0]
+
+
+def next_study_block(database, semester):
+    with closing(connect(database)) as db:
+        row = db.execute("""SELECT b.*,s.name AS subject_name,t.title FROM plan_block b
+            JOIN plan_member m ON m.plan_block=b.id JOIN study_plan p ON p.id=m.study_plan
+            JOIN subject s ON s.id=b.subject LEFT JOIN topic t ON t.id=b.topic
+            WHERE p.state='current' AND p.semester=? AND b.status='scheduled'
+            AND s.archived=0 ORDER BY b.start_utc,b.id LIMIT 1""", (semester,)).fetchone()
+        return dict(row) if row else None

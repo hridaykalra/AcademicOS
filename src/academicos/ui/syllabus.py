@@ -6,7 +6,7 @@ from uuid import uuid4
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QInputDialog, QMessageBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QHBoxLayout, QLabel,
+    QInputDialog, QMessageBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QGridLayout, QHBoxLayout, QLabel,
     QPlainTextEdit, QPushButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
@@ -125,6 +125,7 @@ class SyllabusPage(QWidget):
         self.progress = QLabel()
         layout.addWidget(self.progress)
         self.tree = QTreeWidget()
+        self.tree.setAccessibleName("Syllabus hierarchy")
         self.tree.setHeaderLabels(["Syllabus", "Coverage"])
         self.tree.setColumnWidth(0, 320)
         self.tree.currentItemChanged.connect(self.sync_actions)
@@ -146,7 +147,7 @@ class SyllabusPage(QWidget):
         actions.addWidget(self.review)
         actions.addStretch()
         layout.addLayout(actions)
-        editing = QHBoxLayout()
+        editing = QGridLayout()
         self.editing = []
         for label, callback in (
             ("Rename", self.rename_node), ("Add child", self.add_node),
@@ -155,7 +156,8 @@ class SyllabusPage(QWidget):
         ):
             button = QPushButton(label)
             button.clicked.connect(callback)
-            editing.addWidget(button)
+            index = len(self.editing)
+            editing.addWidget(button, index // 3, index % 3)
             self.editing.append(button)
         layout.addLayout(editing)
         self.sync_actions()

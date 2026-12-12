@@ -8,7 +8,7 @@ from uuid import uuid4
 from PySide6.QtCore import QDate, QDateTime, Qt, QTime, Signal
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDateEdit, QDateTimeEdit, QDialog, QDialogButtonBox,
-    QFormLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget,
+    QFormLayout, QGridLayout, QInputDialog, QLabel, QLineEdit, QListWidget,
     QListWidgetItem, QMessageBox, QPushButton, QTabWidget, QTimeEdit, QTreeWidget,
     QTreeWidgetItem, QVBoxLayout, QWidget,
 )
@@ -174,17 +174,17 @@ class PlanPage(QWidget):
         page = QWidget()
         layout = QVBoxLayout(page)
         tree = QTreeWidget()
+        tree.setAccessibleName(title)
         tree.setHeaderLabels(columns)
         tree.setColumnWidth(0, 220)
         layout.addWidget(tree)
-        controls = QHBoxLayout()
+        controls = QGridLayout()
         buttons = []
-        for title_text, callback in actions:
+        for index, (title_text, callback) in enumerate(actions):
             button = QPushButton(title_text)
             button.clicked.connect(callback)
             buttons.append(button)
-            controls.addWidget(button)
-        controls.addStretch()
+            controls.addWidget(button, index // 3, index % 3)
         layout.addLayout(controls)
         self.tabs.addTab(page, title)
         return tree, buttons

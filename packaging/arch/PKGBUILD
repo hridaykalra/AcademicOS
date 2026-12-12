@@ -1,6 +1,6 @@
 pkgname=academicos
 pkgver=0.1.0
-pkgrel=1
+pkgrel=2
 pkgdesc='Local academic planning with integrated FocusForge'
 arch=('any')
 license=('LicenseRef-Unlicensed')

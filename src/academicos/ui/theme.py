@@ -12,6 +12,7 @@ def apply_theme(app):
     for role, color in (
         (QPalette.ColorRole.Window, "#15181b"),
         (QPalette.ColorRole.Base, "#20252a"),
+        (QPalette.ColorRole.AlternateBase, "#252b31"),
         (QPalette.ColorRole.Button, "#20252a"),
         (QPalette.ColorRole.WindowText, "#edf1f2"),
         (QPalette.ColorRole.Text, "#edf1f2"),

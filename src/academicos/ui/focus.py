@@ -88,6 +88,7 @@ class FocusPage(QWidget):
             actions.addWidget(button)
         layout.addLayout(actions)
         self.history = QTreeWidget()
+        self.history.setAccessibleName("Recent FocusForge sessions")
         self.history.setHeaderLabels(["Recent study", "Focused", "Elapsed"])
         layout.addWidget(self.history)
         correction = QPushButton("Correct focused time")

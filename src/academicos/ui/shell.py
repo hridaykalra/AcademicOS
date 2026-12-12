@@ -11,12 +11,12 @@ from zipfile import BadZipFile
 
 from PySide6.QtCore import QTimer, Qt, Signal
 from PySide6.QtWidgets import (
-    QFileDialog, QLabel, QMainWindow, QMessageBox, QPushButton, QTabWidget,
+    QFileDialog, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QPushButton, QTabWidget,
     QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
 from ..application.revisions import backfill, calendar_zone, read_revisions
-from ..application.plans import expire_blocks, make_preview, next_block_expiry, read_plan
+from ..application.plans import expire_blocks, make_preview, next_block_expiry, read_plan, next_study_block
 from ..application.study import Sample, read_study, recover, start
 from ..application.syllabus import read_note, read_syllabus, topic_history
 from ..application.workspace import Workspace
@@ -41,6 +41,7 @@ class Shell(QMainWindow):
         self.resize(980, 640)
 
         self.tabs = QTabWidget()
+        self.tabs.setAccessibleName("AcademicOS navigation")
         self.setCentralWidget(self.tabs)
         today = QWidget()
         layout = QVBoxLayout(today)
@@ -55,16 +56,22 @@ class Shell(QMainWindow):
         self.summary.setWordWrap(True)
         layout.addWidget(self.summary)
         open_workspace = QPushButton("Open &workspace")
-        layout.addWidget(open_workspace)
+        actions = QHBoxLayout()
+        layout.addLayout(actions)
         self.next_block = QPushButton()
         self.next_block.hide()
         self.next_block.clicked.connect(lambda: self.start_plan_block(self.today_block))
-        layout.addWidget(self.next_block)
+        actions.addWidget(self.next_block)
+        actions.addWidget(open_workspace)
+        actions.addStretch()
         self.today_block = None
         layout.addWidget(QLabel("Revision queue"))
         self.revision_list = QTreeWidget()
+        self.revision_list.setAccessibleName("Revision queue")
         self.revision_list.setHeaderLabels(["Topic", "Due", "Evidence"])
-        self.revision_list.setColumnWidth(0, 230)
+        self.revision_list.setColumnWidth(0, 360)
+        self.revision_list.setRootIsDecorated(False)
+        self.revision_list.setAlternatingRowColors(True)
         layout.addWidget(self.revision_list, 1)
         self.tabs.addTab(today, "Today")
         self.editor = WorkspacePage()
@@ -214,17 +221,19 @@ class Shell(QMainWindow):
     def read_workspace(self):
         def query():
             self.workspace.write(expire_blocks, int(time()))
-            return (self.workspace.snapshot(), read_revisions(self.workspace.database),
-                    read_plan(self.workspace.database)[-1], next_block_expiry(self.workspace.database))
+            snapshot = self.workspace.snapshot()
+            semester = snapshot[1]
+            return (snapshot, read_revisions(self.workspace.database, semester, limit=100),
+                    next_study_block(self.workspace.database, semester),
+                    next_block_expiry(self.workspace.database))
         self.submit(query, self.show_workspace)
 
     def show_workspace(self, snapshot, error):
         if error:
             self.statusBar().showMessage(error)
             return
-        workspace, revisions, blocks, deadline = snapshot
+        workspace, revisions, self.today_block, deadline = snapshot
         self.arm_plan_timer(deadline)
-        self.today_block = next((row for row in blocks if row["status"] == "scheduled"), None)
         self.next_block.setVisible(self.today_block is not None)
         if self.today_block:
             row = self.today_block
@@ -305,7 +314,10 @@ class Shell(QMainWindow):
             self, "Export AcademicOS backup", "academicos-backup.zip", "ZIP backups (*.zip)"
         )
         if filename:
-            self.submit(lambda: export_profile(self.workspace.database, Path(filename)),
+            destination = Path(filename)
+            if not destination.suffix:
+                destination = destination.with_suffix(".zip")
+            self.submit(lambda: export_profile(self.workspace.database, destination),
                         lambda _, error: self.statusBar().showMessage(error or "Backup saved."))
 
     def restore(self):

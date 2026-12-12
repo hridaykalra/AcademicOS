@@ -79,7 +79,7 @@ def request_review(db, topic, key):
         rebuild_topic(db, topic)
 
 
-def read_revisions(database):
+def read_revisions(database, semester=None, limit=-1):
     with closing(connect(database)) as db:
         items = db.execute("""SELECT r.topic,r.due_date,r.reason,t.title,s.name,s.id AS subject
             FROM revision_schedule r JOIN topic t ON t.id=r.topic JOIN unit u ON u.id=t.unit
@@ -88,7 +88,8 @@ def read_revisions(database):
             WHERE t.archived=0 AND u.archived=0 AND s.archived=0 AND sem.archived=0 AND c.archived=0
             AND NOT EXISTS (SELECT 1 FROM topic p WHERE p.id=t.parent_topic AND p.archived=1)
             AND NOT EXISTS (SELECT 1 FROM topic n WHERE n.parent_topic=t.id AND n.archived=0)
-            ORDER BY r.due_date,t.title,r.topic""").fetchall()
+            AND (? IS NULL OR sem.id=?)
+            ORDER BY r.due_date,t.title,r.topic LIMIT ?""", (semester, semester, limit)).fetchall()
         rows = []
         for item in items:
             outcomes = db.execute("""SELECT o.recall,o.confidence,o.experienced_difficulty

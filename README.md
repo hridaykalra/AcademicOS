@@ -1,6 +1,10 @@
 # AcademicOS
 
-AcademicOS is an offline academic workspace for university students. The current development build lets you create programmes, academic years, teaching periods and subjects, choose an active period, review a text syllabus, record topic coverage plan study around exams, record FocusForge sessions, and move those records with a ZIP backup.
+AcademicOS is an offline academic workspace for university students. Organize subjects and syllabi, plan study around exams, and record focused sessions and revision outcomes with FocusForge.
+
+![AcademicOS Today with a scheduled study block and revision queue from a synthetic profile](docs/images/today.png)
+
+On Omarchy, open Apps with **Super + Alt + Space** and search for **AcademicOS** after installation.
 
 ## Run from a checkout
 
@@ -50,3 +54,15 @@ PYTHONPATH=src python -m unittest discover -s tests -v
 ```
 
 The tests use temporary profiles and Qt's offscreen platform. See `docs/phase-1/` for the product specification and roadmap.
+
+## Reproduce the MVP performance fixture
+
+Use a new temporary directory. The fixture contains synthetic records and never loads your existing academic profile.
+
+```sh
+fixture_dir=$(mktemp -d)
+PYTHONPATH=src python tests/performance/qualify.py "$fixture_dir/academic.sqlite3" --seed
+PYTHONPATH=src python tests/performance/qualify.py "$fixture_dir/academic.sqlite3"
+```
+
+See [the qualification results](docs/MVP_QUALIFICATION.md) for measured startup, planning, restore, and remaining checks.

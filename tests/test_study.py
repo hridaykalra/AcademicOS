@@ -72,3 +72,33 @@ class StudyTests(unittest.TestCase):
         revised = read_revisions(self.database)[0][0]
         self.assertEqual(revised["reason"], "Latest recall: Again")
         self.assertLess(revised["due_date"], row["due_date"])
+
+    def test_killed_writer_leaves_last_checkpoint_recoverable(self):
+        from subprocess import PIPE, Popen
+        import sys
+
+        script = """
+import sys
+from pathlib import Path
+from academicos.application.study import Sample, start, checkpoint
+from academicos.application.workspace import Workspace
+write = Workspace(Path(sys.argv[1])).write
+session = write(start, int(sys.argv[2]), int(sys.argv[3]), "", "learn",
+                Sample(1000, 10), "crash-start")
+write(checkpoint, session, Sample(1000, 10), Sample(1015, 25))
+print("checkpoint", flush=True)
+sys.stdin.read()
+"""
+        with Popen([sys.executable, "-c", script, str(self.database), str(self.subject),
+                    str(self.topic)], stdin=PIPE, stdout=PIPE, stderr=PIPE, text=True) as process:
+            try:
+                from select import select
+                ready, _, _ = select([process.stdout], [], [], 5)
+                self.assertTrue(ready)
+                self.assertEqual(process.stdout.readline().strip(), "checkpoint")
+            finally:
+                process.kill()
+                process.wait(timeout=5)
+        self.write(recover)
+        row = read_study(self.database)[2][0]
+        self.assertEqual((row["state"], row["focused"]), ("paused", 15))

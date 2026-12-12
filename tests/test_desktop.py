@@ -7,6 +7,7 @@ import unittest
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 os.environ.pop("QT_QPA_PLATFORMTHEME", None)
 
+from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialogButtonBox
 
@@ -79,9 +80,11 @@ class DesktopTests(unittest.TestCase):
                 shell.tabs.setCurrentWidget(shell.focus)
                 self.wait_for(shell.tabs.isEnabled)
                 shell.focus.topic.setCurrentIndex(shell.focus.topic.findText("Refraction"))
-                shell.focus.primary.click()
+                shell.focus.primary.setFocus()
+                QTest.keyClick(shell.focus.primary, Qt.Key.Key_Space)
                 self.wait_for(lambda: shell.focus.primary.text() == "&Pause")
-                shell.focus.finish_button.click()
+                shell.focus.finish_button.setFocus()
+                QTest.keyClick(shell.focus.finish_button, Qt.Key.Key_Space)
                 self.wait_for(lambda: shell.focus.findChild(OutcomeDialog) is not None
                               and shell.tabs.isEnabled())
                 outcome = shell.focus.findChild(OutcomeDialog)
@@ -107,6 +110,31 @@ class DesktopTests(unittest.TestCase):
             finally:
                 self.wait_for(shell.tabs.isEnabled)
                 shell.close()
+
+    def test_compact_window_at_double_text_size(self):
+        prior_font = self.app.font()
+        larger_font = self.app.font()
+        larger_font.setPointSizeF(prior_font.pointSizeF() * 2)
+        self.app.setFont(larger_font)
+        try:
+            with TemporaryDirectory() as directory:
+                profile = Path(directory)
+                database = profile / "academic.sqlite3"
+                initialize(database)
+                shell = Shell(profile, database)
+                shell.resize(800,600)
+                shell.show()
+                try:
+                    self.wait_for(shell.tabs.isEnabled)
+                    self.assertEqual(shell.size().toTuple(), (800,600))
+                    shell.tabs.tabBar().setFocus()
+                    QTest.keyClick(shell.tabs.tabBar(), Qt.Key.Key_Right)
+                    self.assertIs(shell.tabs.currentWidget(), shell.editor)
+                    self.assertTrue(shell.editor.tree.accessibleName())
+                finally:
+                    shell.close()
+        finally:
+            self.app.setFont(prior_font)
 
     @staticmethod
     def match_flags():

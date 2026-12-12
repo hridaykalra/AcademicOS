@@ -51,6 +51,20 @@ def digest(path):
 
 
 def export_profile(database, destination):
+    if destination.suffix.lower() != ".zip":
+        raise ValueError("Save the backup with a .zip extension.")
+    if destination.is_symlink():
+        raise ValueError("Choose a backup destination that is not a symbolic link.")
+    if destination.exists() and not destination.is_file():
+        raise ValueError("Choose a regular file for the backup destination.")
+    profile = database.resolve().parent
+    reserved = {"CURRENT", "instance.lock", "academic.sqlite3"}
+    if destination.resolve().parent == profile and (
+        destination.name in reserved or destination.resolve() == database.resolve()
+    ):
+        raise ValueError("Choose a destination outside the live profile files.")
+    if destination.exists() and destination.samefile(database):
+        raise ValueError("The backup destination refers to the live database.")
     with TemporaryDirectory(dir=destination.parent, prefix=".academicos-") as directory:
         staging = Path(directory)
         snapshot = staging / "snapshot.sqlite3"
