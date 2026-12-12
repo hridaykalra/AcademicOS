@@ -12,8 +12,10 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
+from ..application.syllabus import read_syllabus, topic_history
 from ..application.workspace import Workspace
 from ..storage.backup import activate_restore, export_profile, stage_restore
+from .syllabus import SyllabusPage
 from .workspace import WorkspacePage
 
 
@@ -52,6 +54,13 @@ class Shell(QMainWindow):
         self.tabs.addTab(self.editor, "Workspace")
         open_workspace.clicked.connect(lambda: self.tabs.setCurrentWidget(self.editor))
 
+        self.syllabus = SyllabusPage()
+        self.syllabus.subject_changed.connect(self.load_syllabus)
+        self.syllabus.write_requested.connect(self.write)
+        self.syllabus.history_requested.connect(self.load_history)
+        self.tabs.addTab(self.syllabus, "Subjects")
+        self.tabs.currentChanged.connect(self.page_changed)
+
         settings = QWidget()
         settings_layout = QVBoxLayout(settings)
         details = QLabel("Move your academic workspace to another computer with a backup.")
@@ -64,6 +73,26 @@ class Shell(QMainWindow):
         settings_layout.addStretch()
         self.tabs.addTab(settings, "Data")
         self.read_workspace()
+
+    def page_changed(self, index):
+        if self.tabs.widget(index) is self.syllabus:
+            self.load_syllabus(self.syllabus.subject.currentData())
+
+    def load_syllabus(self, subject):
+        def loaded(data, error):
+            if error:
+                self.statusBar().showMessage(error)
+            else:
+                self.syllabus.refresh(data)
+        self.submit(lambda: read_syllabus(self.workspace.database, subject), loaded)
+
+    def load_history(self, topic):
+        def loaded(data, error):
+            if error:
+                self.statusBar().showMessage(error)
+            else:
+                self.syllabus.show_history(data)
+        self.submit(lambda: topic_history(self.workspace.database, topic), loaded)
 
     def read_workspace(self):
         self.submit(self.workspace.snapshot, self.show_workspace)
@@ -119,7 +148,10 @@ class Shell(QMainWindow):
                 self.statusBar().showMessage(error)
             else:
                 self.statusBar().showMessage("Saved", 2000)
-                self.read_workspace()
+                if self.tabs.currentWidget() is self.syllabus:
+                    self.load_syllabus(self.syllabus.subject.currentData())
+                else:
+                    self.read_workspace()
         self.submit(lambda: self.workspace.write(command, *args), done)
 
     def export(self):
@@ -145,7 +177,8 @@ class Shell(QMainWindow):
                 self.statusBar().showMessage(error)
                 return
             summary = (f"{counts['course']} programmes, {counts['academic_year']} academic years, "
-                       f"{counts['semester']} teaching periods, {counts['subject']} subjects.")
+                       f"{counts['semester']} teaching periods, {counts['subject']} subjects, "
+                       f"{counts['unit']} units and {counts['topic']} topic records.")
             confirmed = QMessageBox.question(
                 self, "Replace active workspace?",
                 f"This backup contains {summary}\n\n"

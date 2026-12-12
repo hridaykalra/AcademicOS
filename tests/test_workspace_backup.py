@@ -3,6 +3,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from zipfile import ZipFile
 
+from academicos.application.syllabus import accept_outline, read_syllabus, set_coverage, topic_history
 from academicos.application.workspace import (
     Record, Workspace, archive_record, save_record, select_semester,
 )
@@ -71,6 +72,24 @@ class WorkspaceTests(unittest.TestCase):
         staged = self.profile / "staged.sqlite3"
         self.assertEqual(stage_restore(archive, staged)["subject"], 0)
         self.assertEqual(Workspace(staged).snapshot()[0]["subject"], ())
+
+    def test_outline_is_atomic_idempotent_and_tracks_only_leaves(self):
+        self.populate()
+        subject = self.workspace.snapshot()[0]["subject"][0].id
+        with self.assertRaisesRegex(ValueError, "Line 2"):
+            self.workspace.write(accept_outline, subject, "Waves\n    Refraction", "invalid")
+        self.assertEqual(read_syllabus(self.database, subject)[2:], ([], []))
+        for _ in range(2):
+            self.workspace.write(accept_outline, subject, "Waves\n  Light\n    Refraction", "outline")
+        _, _, units, topics = read_syllabus(self.database, subject)
+        self.assertEqual(len(units), 1)
+        parent, child = topics
+        with self.assertRaisesRegex(ValueError, "syllabus leaf"):
+            self.workspace.write(set_coverage, parent[0], "covered", "parent")
+        for _ in range(2):
+            self.workspace.write(set_coverage, child[0], "covered", "child")
+        self.assertEqual(len(topic_history(self.database, child[0])), 1)
+        self.assertEqual(read_syllabus(self.database, subject)[3][1][-1], "covered")
 
     def test_unexpected_archive_member_never_changes_current_profile(self):
         archive = self.profile / "untrusted.zip"

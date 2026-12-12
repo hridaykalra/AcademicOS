@@ -12,6 +12,7 @@ from PySide6.QtWidgets import QApplication, QDialogButtonBox
 
 from academicos.storage.database import initialize
 from academicos.ui.shell import Shell
+from academicos.ui.syllabus import OutlineDialog
 from academicos.ui.workspace import RecordDialog
 
 
@@ -60,6 +61,19 @@ class DesktopTests(unittest.TestCase):
                 page.select_button.click()
                 self.wait_for(lambda: "1 active subjects" in shell.summary.text())
                 self.assertIn("Autumn", shell.summary.text())
+                shell.tabs.setCurrentWidget(shell.syllabus)
+                self.wait_for(shell.tabs.isEnabled)
+                shell.syllabus.import_button.click()
+                draft = shell.syllabus.findChild(OutlineDialog)
+                draft.draft.setPlainText("Waves\n  Light\n    Refraction\n  Polarisation")
+                self.assertTrue(draft.save.isEnabled())
+                draft.save.click()
+                self.wait_for(lambda: shell.syllabus.progress.text() == "0 of 2 topics covered")
+                topic = shell.syllabus.tree.findItems("Refraction", self.match_flags())[0]
+                shell.syllabus.tree.setCurrentItem(topic)
+                shell.syllabus.coverage.setCurrentIndex(2)
+                shell.syllabus.change.click()
+                self.wait_for(lambda: shell.syllabus.progress.text() == "1 of 2 topics covered")
             finally:
                 self.wait_for(shell.tabs.isEnabled)
                 shell.close()

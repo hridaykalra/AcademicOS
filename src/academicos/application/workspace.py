@@ -51,8 +51,10 @@ class Workspace:
         db = connect(self.database)
         try:
             db.execute("BEGIN IMMEDIATE")
+            before = db.total_changes
             result = command(db, *args)
-            db.execute("UPDATE profile_state SET data_revision = data_revision + 1")
+            if db.total_changes != before:
+                db.execute("UPDATE profile_state SET data_revision = data_revision + 1")
             db.execute("COMMIT")
             return result
         except Exception:

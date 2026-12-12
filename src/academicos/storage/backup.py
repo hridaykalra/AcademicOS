@@ -16,7 +16,7 @@ from .database import MIGRATIONS, connect, initialize
 
 
 MAX_DATABASE_BYTES = 4 * 1024**3
-TABLES = ("course", "academic_year", "semester", "subject")
+TABLES = ("course", "academic_year", "semester", "subject", "unit", "topic")
 
 
 def active_database(profile):

@@ -64,6 +64,50 @@ MIGRATIONS = (
             UNIQUE (semester, code)
         )""",
     )),
+    Migration(3, (
+        """CREATE TABLE unit (
+            id INTEGER PRIMARY KEY, subject INTEGER NOT NULL REFERENCES subject(id),
+            title TEXT NOT NULL CHECK (trim(title) <> ''),
+            position INTEGER NOT NULL CHECK (position >= 0),
+            archived INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1))
+        )""",
+        """CREATE TABLE topic (
+            id INTEGER PRIMARY KEY, unit INTEGER NOT NULL REFERENCES unit(id),
+            parent_topic INTEGER, title TEXT NOT NULL CHECK (trim(title) <> ''),
+            position INTEGER NOT NULL CHECK (position >= 0),
+            estimate_min INTEGER CHECK (estimate_min > 0),
+            importance INTEGER CHECK (importance BETWEEN 1 AND 3),
+            difficulty INTEGER CHECK (difficulty BETWEEN 1 AND 3),
+            archived INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1)),
+            UNIQUE (id, unit), CHECK (id <> parent_topic),
+            FOREIGN KEY (parent_topic, unit) REFERENCES topic(id, unit)
+        )""",
+        """CREATE TRIGGER topic_parent_depth BEFORE INSERT ON topic
+            WHEN NEW.parent_topic IS NOT NULL AND EXISTS (
+                SELECT 1 FROM topic WHERE id = NEW.parent_topic AND parent_topic IS NOT NULL
+            )
+            BEGIN SELECT RAISE(ABORT, 'Subtopics cannot contain children'); END""",
+        """CREATE TRIGGER topic_structure_immutable BEFORE UPDATE OF unit, parent_topic ON topic
+            WHEN NEW.unit <> OLD.unit OR NEW.parent_topic IS NOT OLD.parent_topic
+            BEGIN SELECT RAISE(ABORT, 'Topic parent is immutable'); END""",
+        """CREATE TABLE topic_event (
+            id INTEGER PRIMARY KEY, topic INTEGER NOT NULL REFERENCES topic(id),
+            at_utc INTEGER NOT NULL, kind TEXT NOT NULL,
+            coverage TEXT CHECK (coverage IN ('pending', 'active', 'covered')),
+            difficulty INTEGER CHECK (difficulty BETWEEN 1 AND 3),
+            detail TEXT, command_key TEXT NOT NULL UNIQUE
+        )""",
+        """CREATE TABLE note (
+            id INTEGER PRIMARY KEY, subject INTEGER NOT NULL REFERENCES subject(id),
+            topic INTEGER UNIQUE REFERENCES topic(id), body TEXT NOT NULL,
+            updated_utc INTEGER NOT NULL
+        )""",
+        "CREATE INDEX unit_by_subject ON unit(subject, position)",
+        "CREATE INDEX topic_siblings ON topic(unit, parent_topic, position)",
+        "CREATE INDEX topic_by_parent ON topic(parent_topic, unit)",
+        "CREATE INDEX topic_event_history ON topic_event(topic, at_utc DESC, id DESC)",
+        "CREATE INDEX note_by_subject ON note(subject)",
+    )),
 )
 
 
