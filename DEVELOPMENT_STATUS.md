@@ -2,24 +2,20 @@
 
 ## Implemented
 
-- Foundation window, profile lock and activation, schema migration ledger, development Arch recipe.
-- Academic setup and editing, archival, active period, Today summary and database-only backup/restore.
-
-- Syllabus units, topics and subtopics, editable text review, append-only import, leaf coverage and topic history.
-
-- FocusForge subject and leaf sessions, checkpoint recovery, optional outcomes, coverage and audited focus-time corrections.
-
-- Revision ladder, outcome replay, manual review requests and Today evidence queue.
+- Foundation, academic structure and database-only portable backup and restore.
+- Reviewed text outlines, saved syllabus renaming and sibling reordering, child insertion and archival, topic notes, leaf coverage and history.
+- FocusForge subject and leaf sessions, durable checkpoints, restart-to-paused recovery, optional outcomes and audited corrections.
+- Revision ladder, manual requests, repeated-difficulty reasons, historical replay after corrections and a Today queue.
+- Whole or selected-scope exams, recurring availability and calendar exceptions, deterministic 14-day plan previews, pinning and moves, shortfalls, missed-block catch-up and direct start from a planned block.
 
 ## Verified
 
-- Wayland startup to window shown took 344 ms for the foundation and 578 ms for the workspace build, one run each on the 8 GB development host. A separate foundation sample measured 63,489 KiB PSS and zero scheduler ticks over five idle seconds.
-- A second Wayland launch exited successfully while the primary remained running. Window focus depends on compositor activation policy.
-- Local Arch package built with dependency checks skipped. Clean installation and upgrade through pacman remain release checks.
-- Eighteen automated checks cover persistence, failed migration rollback, archive round trip, old-schema restore and academic setup, syllabus review and coverage through the visible Qt controls.
+- 23 automated tests include a Qt workflow through syllabus import and coverage, FocusForge outcome entry and the exam preview, along with database integration tests for stale plans, misses, pins and planned-session completion.
+- The integrated build reached window shown in 580 ms in a single Wayland smoke test. An earlier foundation sample measured 63,489 KiB PSS and no measurable CPU use over five idle seconds.
+- The pure planner generated a 14-day preview for 500 synthetic leaves in roughly 0.20 s in a single sample. The database and UI were outside that measurement.
+- The integrated Arch package built with dependency checks skipped. Clean installation and upgrades through pacman remain release checks.
 
-## Pending
+## Pending qualification
 
-- Implement exam-aware planning. Saved syllabus entries support rename, sibling reordering, child insertion, archive and topic notes.
-- Backup rollback currently retains the previous database in the profile. An in-app rollback chooser and managed-file coverage remain pending.
-- Run full laptop performance and accessibility gates with populated data. License, clean Arch install, screenshots and public release metadata remain open.
+- Run the full populated-profile, accessibility, backup fault-injection and target environment gates. Current planner limits include system-zone calendar settings, an approximate capacity calculation and user-confirmed repair through preview. FocusForge uses timer and clock-gap detection for suspend recovery. Real suspend and resume remain unverified.
+- Continue with the roadmap's materials and document import, coursework, timetable and attendance, reports and release work after MVP qualification.

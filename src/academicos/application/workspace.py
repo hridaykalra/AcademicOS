@@ -109,10 +109,18 @@ def save_record(db, kind, record):
 def archive_record(db, kind, record_id, archived):
     if kind not in ("course", "semester", "subject"):
         raise ValueError("Academic years belong to their programme and cannot be archived directly.")
+    owner = {"course": "y.course", "semester": "s.semester", "subject": "s.id"}[kind]
+    subjects = f"""SELECT s.id FROM subject s JOIN semester t ON t.id=s.semester
+        JOIN academic_year y ON y.id=t.academic_year WHERE {owner}=?"""
+    if archived and db.execute(f"""SELECT 1 FROM study_session WHERE state IN ('running','paused')
+        AND subject IN ({subjects})""", (record_id,)).fetchone():
+        raise ValueError("Finish the active study session before archiving its workspace.")
     if db.execute(f"UPDATE {kind} SET archived = ? WHERE id = ?",
                   (int(archived), record_id)).rowcount != 1:
         raise ValueError("This record is no longer available.")
     if archived:
+        db.execute(f"""UPDATE plan_block SET status='superseded' WHERE status='scheduled'
+            AND subject IN ({subjects})""", (record_id,))
         db.execute("""DELETE FROM setting WHERE key = 'active_semester' AND NOT EXISTS (
             SELECT 1 FROM semester AS s JOIN academic_year AS y ON y.id = s.academic_year
             JOIN course AS c ON c.id = y.course

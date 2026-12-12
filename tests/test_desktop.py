@@ -12,6 +12,7 @@ from PySide6.QtWidgets import QApplication, QDialogButtonBox
 
 from academicos.storage.database import initialize
 from academicos.ui.focus import OutcomeDialog
+from academicos.ui.plans import ExamDialog
 from academicos.ui.shell import Shell
 from academicos.ui.syllabus import OutlineDialog
 from academicos.ui.workspace import RecordDialog
@@ -89,6 +90,19 @@ class DesktopTests(unittest.TestCase):
                     QDialogButtonBox.StandardButton.Save
                 ).click()
                 self.wait_for(lambda: shell.focus.history.topLevelItemCount() == 1)
+                shell.tabs.setCurrentWidget(shell.plan)
+                self.wait_for(lambda: shell.plan.semester is not None and shell.tabs.isEnabled())
+                shell.plan.exam_buttons[0].click()
+                exam = shell.plan.findChild(ExamDialog)
+                exam.title.setText("Physics final")
+                exam.findChild(QDialogButtonBox).button(
+                    QDialogButtonBox.StandardButton.Save
+                ).click()
+                self.wait_for(lambda: shell.plan.exams.topLevelItemCount() == 1)
+                shell.plan.preview_requested.emit(shell.plan.semester, 25)
+                self.wait_for(lambda: shell.plan.preview is not None)
+                self.assertIn("minutes unscheduled", shell.plan.message.text())
+
 
             finally:
                 self.wait_for(shell.tabs.isEnabled)

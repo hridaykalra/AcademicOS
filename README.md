@@ -1,6 +1,6 @@
 # AcademicOS
 
-AcademicOS is an offline academic workspace for university students. The current development build lets you create programmes, academic years, teaching periods and subjects, choose an active period, review a text syllabus, record topic coverage and move those records with a ZIP backup.
+AcademicOS is an offline academic workspace for university students. The current development build lets you create programmes, academic years, teaching periods and subjects, choose an active period, review a text syllabus, record topic coverage plan study around exams, record FocusForge sessions, and move those records with a ZIP backup.
 
 ## Run from a checkout
 
@@ -25,7 +25,9 @@ academicos
 2. Select the programme and add an academic year. Select that year and add a teaching period within its dates.
 3. Select the period and add subjects. Choose **Set active period** to show it on Today.
 4. Open **Subjects**, choose the subject and select **Add or import outline**. Review the indented text and tree preview before saving. Select a leaf to update coverage or inspect its history.
-5. Use **Data → Export backup** to save a ZIP. To replace the current workspace, use **Restore backup**, review the record counts and confirm. The prior database is retained locally.
+5. In **Plan**, add exams and study hours. Generate a preview, check unscheduled work, then apply it. Start a saved block from Today or the agenda.
+6. Record an optional outcome in **FocusForge**. The revision queue appears on Today.
+7. Use **Data → Export backup** to save a ZIP. To replace the current workspace, use **Restore backup**, review the record counts and confirm. The prior database is retained locally.
 
 The profile lives in `$XDG_DATA_HOME/academicos` or `~/.local/share/academicos`. The ZIP contains readable academic data. Keep it somewhere private.
 

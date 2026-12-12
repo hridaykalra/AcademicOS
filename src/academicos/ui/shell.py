@@ -5,6 +5,8 @@ from datetime import datetime
 from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
+from time import time
+from uuid import uuid4
 from zipfile import BadZipFile
 
 from PySide6.QtCore import QTimer, Qt, Signal
@@ -14,11 +16,13 @@ from PySide6.QtWidgets import (
 )
 
 from ..application.revisions import backfill, calendar_zone, read_revisions
-from ..application.study import read_study, recover
+from ..application.plans import expire_blocks, make_preview, next_block_expiry, read_plan
+from ..application.study import Sample, read_study, recover, start
 from ..application.syllabus import read_note, read_syllabus, topic_history
 from ..application.workspace import Workspace
 from ..storage.backup import activate_restore, export_profile, stage_restore
 from .focus import FocusPage
+from .plans import PlanPage, stamp
 from .syllabus import SyllabusPage
 from .workspace import WorkspacePage
 
@@ -52,6 +56,11 @@ class Shell(QMainWindow):
         layout.addWidget(self.summary)
         open_workspace = QPushButton("Open &workspace")
         layout.addWidget(open_workspace)
+        self.next_block = QPushButton()
+        self.next_block.hide()
+        self.next_block.clicked.connect(lambda: self.start_plan_block(self.today_block))
+        layout.addWidget(self.next_block)
+        self.today_block = None
         layout.addWidget(QLabel("Revision queue"))
         self.revision_list = QTreeWidget()
         self.revision_list.setHeaderLabels(["Topic", "Due", "Evidence"])
@@ -73,7 +82,15 @@ class Shell(QMainWindow):
         self.focus.write_requested.connect(self.write)
         self.focus.checkpoint_requested.connect(self.focus_checkpoint)
         self.tabs.addTab(self.focus, "FocusForge")
+        self.plan = PlanPage()
+        self.plan.write_requested.connect(self.write)
+        self.plan.preview_requested.connect(self.preview_plan)
+        self.plan.start_requested.connect(self.start_plan_block)
+        self.tabs.addTab(self.plan, "Plan")
         self.tabs.currentChanged.connect(self.page_changed)
+        self.plan_timer = QTimer(self)
+        self.plan_timer.setSingleShot(True)
+        self.plan_timer.timeout.connect(self.catch_up_plan)
 
         settings = QWidget()
         settings_layout = QVBoxLayout(settings)
@@ -87,6 +104,60 @@ class Shell(QMainWindow):
         settings_layout.addStretch()
         self.tabs.addTab(settings, "Data")
         self.read_workspace()
+
+    def arm_plan_timer(self, deadline):
+        self.plan_timer.stop()
+        if deadline is not None:
+            self.plan_timer.start(max(1, min(2_147_000_000, int((deadline - time()) * 1000) + 1)))
+
+    def catch_up_plan(self):
+        if not self.tabs.isEnabled():
+            self.plan_timer.start(250)
+            return
+        if self.tabs.currentWidget() is self.plan:
+            self.load_plan()
+        elif self.tabs.currentIndex() == 0:
+            self.read_workspace()
+        else:
+            def query():
+                self.workspace.write(expire_blocks, int(time()))
+                return next_block_expiry(self.workspace.database)
+            self.submit(query, lambda result, error: self.arm_plan_timer(result) if not error
+                        else self.statusBar().showMessage(error))
+
+    def load_plan(self):
+        def query():
+            self.workspace.write(expire_blocks, int(time()))
+            return read_plan(self.workspace.database), next_block_expiry(self.workspace.database)
+        def loaded(result, error):
+            if error:
+                self.statusBar().showMessage(error)
+            else:
+                plan, deadline = result
+                self.plan.refresh(plan)
+                self.arm_plan_timer(deadline)
+        self.submit(query, loaded)
+
+    def preview_plan(self, semester, minutes):
+        def loaded(result, error):
+            if error:
+                self.statusBar().showMessage(error)
+            else:
+                self.plan.show_preview(result)
+        self.submit(lambda: make_preview(self.workspace.database, semester, minutes), loaded)
+
+    def start_plan_block(self, row):
+        if not row or row["status"] != "scheduled":
+            return
+        sample = Sample.now()
+        def started(_, error):
+            if error:
+                self.statusBar().showMessage(error)
+                return
+            self.focus.anchor = sample
+            self.tabs.setCurrentWidget(self.focus)
+        self.submit(lambda: self.workspace.write(start, row["subject"], row["topic"], "",
+                    row["purpose"], sample, uuid4().hex, row["id"]), started)
 
     def load_focus(self):
         self.submit(lambda: read_study(self.workspace.database), self.show_focus)
@@ -111,6 +182,8 @@ class Shell(QMainWindow):
             self.load_syllabus(self.syllabus.subject.currentData())
         elif self.tabs.widget(index) is self.focus:
             self.load_focus()
+        elif self.tabs.widget(index) is self.plan:
+            self.load_plan()
         elif index == 0:
             self.read_workspace()
 
@@ -139,14 +212,23 @@ class Shell(QMainWindow):
         self.submit(lambda: topic_history(self.workspace.database, topic), loaded)
 
     def read_workspace(self):
-        self.submit(lambda: (self.workspace.snapshot(), read_revisions(self.workspace.database)),
-                    self.show_workspace)
+        def query():
+            self.workspace.write(expire_blocks, int(time()))
+            return (self.workspace.snapshot(), read_revisions(self.workspace.database),
+                    read_plan(self.workspace.database)[-1], next_block_expiry(self.workspace.database))
+        self.submit(query, self.show_workspace)
 
     def show_workspace(self, snapshot, error):
         if error:
             self.statusBar().showMessage(error)
             return
-        workspace, revisions = snapshot
+        workspace, revisions, blocks, deadline = snapshot
+        self.arm_plan_timer(deadline)
+        self.today_block = next((row for row in blocks if row["status"] == "scheduled"), None)
+        self.next_block.setVisible(self.today_block is not None)
+        if self.today_block:
+            row = self.today_block
+            self.next_block.setText(f"Start {row['title'] or row['subject_name']} · {stamp(row['start_utc'])}")
         self.editor.refresh(workspace)
         records, active = workspace
         self.revision_list.clear()
@@ -212,6 +294,8 @@ class Shell(QMainWindow):
                     self.load_syllabus(self.syllabus.subject.currentData())
                 elif self.tabs.currentWidget() is self.focus:
                     self.load_focus()
+                elif self.tabs.currentWidget() is self.plan:
+                    self.load_plan()
                 else:
                     self.read_workspace()
         self.submit(lambda: self.workspace.write(command, *args), done)

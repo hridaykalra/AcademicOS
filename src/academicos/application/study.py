@@ -40,7 +40,7 @@ def _receipt(db, key, kind):
     return result["result_id"] if result else None
 
 
-def start(db, subject, topic, goal, purpose, sample, key):
+def start(db, subject, topic, goal, purpose, sample, key, plan_block=None):
     existing = _receipt(db, key, "start_study")
     if existing is not None:
         return existing
@@ -57,11 +57,19 @@ def start(db, subject, topic, goal, purpose, sample, key):
         AND NOT EXISTS (SELECT 1 FROM topic c WHERE c.parent_topic=t.id AND c.archived=0)
     """, (topic, subject)).fetchone():
         raise ValueError("Choose an active leaf from the selected subject.")
+    if plan_block is not None:
+        block = db.execute("""SELECT b.* FROM plan_block b JOIN plan_member m ON m.plan_block=b.id
+            JOIN study_plan p ON p.id=m.study_plan WHERE b.id=? AND p.state='current'
+            AND b.status='scheduled' AND b.end_utc>?""", (plan_block, sample.wall)).fetchone()
+        if block is None or (block["subject"], block["topic"], block["purpose"]) != (
+                subject, topic, purpose):
+            raise ValueError("This planned block changed. Refresh the plan first.")
+        db.execute("UPDATE plan_block SET status='started' WHERE id=?", (plan_block,))
     session = db.execute("""INSERT INTO study_session
-        (subject,topic,start_utc,state,purpose,goal,last_checkpoint_utc,zone)
-        VALUES (?,?,?,'running',?,?,?,?)""",
+        (subject,topic,start_utc,state,purpose,goal,last_checkpoint_utc,zone,plan_block)
+        VALUES (?,?,?,'running',?,?,?,?,?)""",
         (subject, topic, sample.wall, purpose, goal.strip(), sample.wall,
-         str(calendar_zone()))).lastrowid
+         str(calendar_zone()), plan_block)).lastrowid
     db.execute("INSERT INTO focus_segment(study_session,start_utc,focused_seconds) VALUES (?,?,0)",
                (session, sample.wall))
     db.execute("INSERT INTO command_receipt VALUES (?,'start_study',?,?)",
@@ -133,6 +141,8 @@ def finish(db, session, before, now, recall, confidence, difficulty, accomplishm
             set_coverage(db, row["topic"], "covered", key + ":coverage", endpoint, session)
         elif row["topic"] is not None and recall:
             rebuild_topic(db, row["topic"])
+    if row["plan_block"] is not None:
+        reconcile_block(db, row["plan_block"], endpoint)
     db.execute("INSERT INTO command_receipt VALUES (?,'finish_study',?,?)",
                (key, session, endpoint))
     return session
@@ -182,6 +192,9 @@ def correct_focus(db, session, seconds, reason, sample):
                    [(total, segment["id"]) for total, segment in zip(after, segments)])
     db.execute("""INSERT INTO session_edit(study_session,edited_utc,reason,before_json,after_json)
         VALUES (?,?,?,?,?)""", (session, sample.wall, reason, json.dumps(before), json.dumps(after)))
+    block = db.execute("SELECT plan_block FROM study_session WHERE id=?", (session,)).fetchone()[0]
+    if block is not None:
+        reconcile_block(db, block, sample.wall)
 
 
 def correct_outcome(db, session, recall, confidence, difficulty, reason, sample):
@@ -199,3 +212,21 @@ def correct_outcome(db, session, recall, confidence, difficulty, reason, sample)
         json.dumps(tuple(previous) if previous else None), json.dumps((recall, confidence, difficulty))))
     if row["topic"] is not None:
         rebuild_topic(db, row["topic"])
+
+
+def reconcile_block(db, block, now):
+    row = db.execute("SELECT * FROM plan_block WHERE id=?", (block,)).fetchone()
+    focused = db.execute("""SELECT coalesce(sum(f.focused_seconds),0) FROM focus_segment f
+        JOIN study_session s ON s.id=f.study_session
+        WHERE s.plan_block=? AND s.state='finished'""", (block,)).fetchone()[0]
+    covered = db.execute("""SELECT 1 FROM topic_event e JOIN study_session s ON e.session=s.id
+        WHERE s.plan_block=? AND s.state='finished' AND e.coverage='covered'""",
+        (block,)).fetchone()
+    if focused >= row["end_utc"] - row["start_utc"] or (covered and row["purpose"] == "learn"):
+        status = "fulfilled"
+    elif focused or db.execute("""SELECT 1 FROM study_session WHERE plan_block=?
+            AND state='finished'""", (block,)).fetchone():
+        status = "partial"
+    else:
+        status = "scheduled" if now < row["end_utc"] else "missed"
+    db.execute("UPDATE plan_block SET status=? WHERE id=?", (status, block))

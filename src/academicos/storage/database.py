@@ -166,6 +166,58 @@ MIGRATIONS = (
             ON revision_decision(topic,source_key) WHERE active=1""",
         "CREATE INDEX revision_due ON revision_schedule(due_date,topic)",
     )),
+    Migration(6, (
+        """CREATE TABLE exam (
+            id INTEGER PRIMARY KEY, subject INTEGER NOT NULL REFERENCES subject(id),
+            title TEXT NOT NULL CHECK (trim(title) <> ''), exam_date TEXT NOT NULL,
+            wall_min INTEGER CHECK (wall_min BETWEEN 0 AND 1439),
+            zone TEXT NOT NULL, scope_mode TEXT NOT NULL CHECK (scope_mode IN ('whole','selected')),
+            archived INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0,1))
+        )""",
+        "CREATE INDEX exam_subject_date ON exam(subject,exam_date)",
+        """CREATE TABLE exam_topic (
+            exam INTEGER NOT NULL REFERENCES exam(id), topic INTEGER NOT NULL REFERENCES topic(id),
+            PRIMARY KEY (exam,topic)
+        )""",
+        """CREATE TABLE availability (
+            id INTEGER PRIMARY KEY, semester INTEGER NOT NULL REFERENCES semester(id),
+            weekday INTEGER NOT NULL CHECK (weekday BETWEEN 1 AND 7),
+            start_min INTEGER NOT NULL, end_min INTEGER NOT NULL,
+            CHECK (0 <= start_min AND start_min < end_min AND end_min <= 1440)
+        )""",
+        """CREATE TABLE calendar_exception (
+            id INTEGER PRIMARY KEY, semester INTEGER NOT NULL REFERENCES semester(id),
+            local_date TEXT NOT NULL, start_min INTEGER NOT NULL, end_min INTEGER NOT NULL,
+            kind TEXT NOT NULL CHECK (kind IN ('add_free','busy')),
+            CHECK (0 <= start_min AND start_min < end_min AND end_min <= 1440)
+        )""",
+        """CREATE TABLE study_plan (
+            id INTEGER PRIMARY KEY, semester INTEGER NOT NULL REFERENCES semester(id),
+            made_utc INTEGER NOT NULL, as_of_utc INTEGER NOT NULL, horizon_end_date TEXT NOT NULL,
+            input_revision INTEGER NOT NULL, algorithm_version INTEGER NOT NULL,
+            state TEXT NOT NULL CHECK (state IN ('current','superseded')), cause TEXT NOT NULL
+        )""",
+        "CREATE UNIQUE INDEX current_plan ON study_plan(semester) WHERE state='current'",
+        """CREATE TABLE plan_block (
+            id INTEGER PRIMARY KEY, subject INTEGER NOT NULL REFERENCES subject(id),
+            topic INTEGER REFERENCES topic(id), start_utc INTEGER NOT NULL,
+            end_utc INTEGER NOT NULL CHECK (end_utc > start_utc),
+            purpose TEXT NOT NULL CHECK (purpose IN ('learn','review')),
+            pinned INTEGER NOT NULL DEFAULT 0 CHECK (pinned IN (0,1)),
+            status TEXT NOT NULL CHECK (status IN
+                ('scheduled','started','fulfilled','partial','missed','skipped','superseded')),
+            reason_json TEXT NOT NULL, supersedes_block INTEGER REFERENCES plan_block(id),
+            due_exam INTEGER REFERENCES exam(id)
+        )""",
+        "CREATE INDEX block_status_start ON plan_block(status,start_utc)",
+        """CREATE TABLE plan_member (
+            study_plan INTEGER NOT NULL REFERENCES study_plan(id),
+            plan_block INTEGER NOT NULL REFERENCES plan_block(id),
+            PRIMARY KEY (study_plan,plan_block)
+        )""",
+        "CREATE INDEX member_by_block ON plan_member(plan_block,study_plan)",
+        "ALTER TABLE study_session ADD COLUMN plan_block INTEGER REFERENCES plan_block(id)",
+    )),
 )
 
 

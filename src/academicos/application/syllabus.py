@@ -77,7 +77,9 @@ def accept_outline(db, subject, text, command_key):
 
 def active_leaf_subject(db, topic):
     leaf = db.execute("""SELECT u.subject FROM topic t JOIN unit u ON t.unit = u.id
-        WHERE t.id = ? AND t.archived = 0 AND u.archived = 0 AND NOT EXISTS (
+        WHERE t.id = ? AND t.archived = 0 AND u.archived = 0
+        AND NOT EXISTS (SELECT 1 FROM topic p WHERE p.id=t.parent_topic AND p.archived=1)
+        AND NOT EXISTS (
             SELECT 1 FROM topic child WHERE child.parent_topic = t.id AND child.archived = 0
         )""", (topic,)).fetchone()
     if leaf is None:
@@ -158,6 +160,9 @@ def add_child(db, subject, kind, key, title):
         raise ValueError("Enter a title of 1 to 500 characters.")
     if kind == "topic" and row["parent_topic"] is not None:
         raise ValueError("A subtopic cannot contain another level.")
+    if kind == "topic" and db.execute("""SELECT 1 FROM study_session WHERE topic=?
+        AND state IN ('running','paused')""", (key,)).fetchone():
+        raise ValueError("Finish the active study session before adding a child to its topic.")
     unit, parent = (key, None) if kind == "unit" else (row["unit"], key)
     position = db.execute("""SELECT coalesce(max(position), -1)+1 FROM topic
         WHERE unit=? AND parent_topic IS ?""", (unit, parent)).fetchone()[0]
@@ -168,6 +173,13 @@ def add_child(db, subject, kind, key, title):
 def archive_node(db, subject, kind, key, command_key):
     row = _node(db, subject, kind, key)
     table = "unit" if kind == "unit" else "topic"
+    affected = ("SELECT id FROM topic WHERE unit=?" if kind == "unit" else
+                "SELECT id FROM topic WHERE id=?1 OR parent_topic=?1")
+    if db.execute(f"""SELECT 1 FROM study_session WHERE state IN ('running','paused')
+        AND topic IN ({affected})""", (key,)).fetchone():
+        raise ValueError("Finish the active study session before archiving its syllabus entry.")
+    db.execute(f"""UPDATE plan_block SET status='superseded' WHERE status='scheduled'
+        AND topic IN ({affected})""", (key,))
     db.execute(f"UPDATE {table} SET archived=1 WHERE id=?", (key,))
     if kind == "topic" and row["parent_topic"] is not None:
         parent = row["parent_topic"]

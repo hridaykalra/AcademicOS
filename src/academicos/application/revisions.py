@@ -15,7 +15,7 @@ def calendar_zone():
         name = str(Path("/etc/localtime").resolve()).split("/zoneinfo/", 1)[1]
         return ZoneInfo(name)
     except (IndexError, OSError, ZoneInfoNotFoundError):
-        return datetime.now().astimezone().tzinfo
+        return ZoneInfo("UTC")
 
 
 def rebuild_topic(db, topic):
