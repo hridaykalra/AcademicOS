@@ -8,7 +8,7 @@ from uuid import uuid4
 from PySide6.QtCore import QDate, QDateTime, Qt, QTime, Signal
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDateEdit, QDateTimeEdit, QDialog, QDialogButtonBox,
-    QFormLayout, QGridLayout, QLabel, QLineEdit, QListWidget,
+    QFormLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget,
     QListWidgetItem, QMessageBox, QPushButton, QTabWidget, QTimeEdit, QTreeWidget,
     QTreeWidgetItem, QVBoxLayout, QWidget,
 )
@@ -17,7 +17,7 @@ from ..application.plans import (
     apply_preview, archive_exam, edit_block, remove_availability, save_availability, save_exam, save_study_window,
 )
 from ..application.revisions import calendar_zone
-from .panels import button, label, panel
+from .panels import actions_menu, button, label, panel, prepare_table
 
 
 def stamp(seconds, zone=None):
@@ -143,69 +143,89 @@ class PlanPage(QWidget):
     write_requested = Signal(object, object, object)
     preview_requested = Signal(int, int)
     start_requested = Signal(object)
+    workspace_requested = Signal()
+    subject_requested = Signal()
+    syllabus_requested = Signal()
 
     def __init__(self):
         super().__init__()
         self.semester = None
+        self.subjects = self.leaves = self.blocks = ()
+        self.has_hours = False
         self.preview = self.key = None
         layout = QVBoxLayout(self)
-        intro,intro_layout=panel()
-        self.message=label("Set study hours to build your first plan.","SectionTitle")
+        intro, intro_layout = panel()
+        intro.setObjectName("StudyHero")
+        intro_layout.addWidget(label("Your next 14 days", "HeroTitle"))
+        self.message = label()
         intro_layout.addWidget(self.message)
-        self.quick_hours=button("Set study hours",self.open_study_window,primary=True)
-        intro_layout.addWidget(self.quick_hours,0,Qt.AlignmentFlag.AlignLeft)
+        self.setup_button = button("", self.continue_setup, primary=True)
+        self.quick_hours = button("Set study hours", self.open_study_window, primary=True)
+        self.preview_button = button("Preview plan", self.generate, primary=True)
+        self.save_button = button("Save plan", self.apply, primary=True)
+        self.cancel_button = button("Cancel preview", self.cancel_preview)
+        self.add_toolbar(intro_layout, self.setup_button, self.quick_hours,
+                         self.preview_button, self.save_button, self.cancel_button)
         layout.addWidget(intro)
-        self.tabs = QTabWidget()
-        layout.addWidget(self.tabs)
-        self.agenda, self.agenda_buttons = self.make_tab("Agenda",
-            ("Study block", "Start", "Minutes", "Status and reason"), (
-                ("Build &plan", self.generate), ("&Save plan", self.apply),
-                ("&Start block", self.start_block), ("Pin / unpin", lambda: self.change_block("pin")),
-                ("Move", lambda: self.change_block("move")), ("Skip", lambda: self.change_block("skip")),
-                ("Earlier blocks", self.more_history), ("Cancel preview", self.cancel_preview),
-            ))
-        self.exams, self.exam_buttons = self.make_tab("Exams", ("Exam", "Subject", "Date", "Scope"), (
-            ("Add exam", lambda: self.exam_editor(None)),
-            ("Edit exam", lambda: self.edit_selected(self.exams, self.exam_editor)),
-            ("Archive exam", self.delete_exam),
-        ))
-        self.agenda.setRootIsDecorated(False)
-        self.agenda.setColumnWidth(1,155)
-        self.agenda.setColumnWidth(2,76)
-        self.agenda.currentItemChanged.connect(self.update_agenda_actions)
-        self.agenda.itemActivated.connect(lambda *_:self.start_block())
-        self.agenda_buttons[0].setObjectName("Primary")
-        self.agenda_buttons[1].setObjectName("Primary")
-        self.hours, self.hour_buttons = self.make_tab("Study hours", ("Rule", "When", "Start", "End"), (
-            ("Add hours", lambda: self.hours_editor(None)),
-            ("Edit hours", lambda: self.edit_selected(self.hours, self.hours_editor)),
-            ("Remove hours", self.delete_hours),
-        ))
 
-    def make_tab(self, title, columns, actions):
+        self.tabs = QTabWidget()
+        layout.addWidget(self.tabs, 1)
+        agenda_page, self.agenda = self.make_tab("Agenda",
+                                                ("Study block", "Starts", "Minutes", "Status and reason"),
+                                                [143, 64, 280], hierarchy=True)
+        self.start_button = button("Start in FocusForge", self.start_block)
+        self.block_menu, _ = actions_menu(self, (
+            ("Pin / unpin", lambda: self.change_block("pin")),
+            ("Move", lambda: self.change_block("move")),
+            ("Skip", lambda: self.change_block("skip")),
+        ), "Block actions")
+        self.history_button = button("Load earlier blocks", self.more_history)
+        self.add_toolbar(agenda_page, self.start_button, self.block_menu, self.history_button, above=True)
+        self.agenda.currentItemChanged.connect(self.update_agenda_actions)
+        self.agenda.itemActivated.connect(lambda *_: self.start_block())
+
+        exam_page, self.exams = self.make_tab("Exams", ("Exam", "Subject", "Date", "Scope"), [140, 125, 125])
+        self.exam_buttons = [
+            button("Add exam", lambda: self.exam_editor(None), primary=True),
+            button("Edit exam", lambda: self.edit_selected(self.exams, self.exam_editor)),
+            button("Archive exam", self.delete_exam),
+        ]
+        self.add_toolbar(exam_page, *self.exam_buttons)
+        self.exams.currentItemChanged.connect(self.update_edit_actions)
+
+        hour_page, self.hours = self.make_tab("Study hours", ("Rule", "When", "Start", "End"), [140, 95, 95])
+        self.hour_buttons = [
+            button("Add hours", lambda: self.hours_editor(None), primary=True),
+            button("Edit hours", lambda: self.edit_selected(self.hours, self.hours_editor)),
+            button("Remove hours", self.delete_hours),
+        ]
+        self.add_toolbar(hour_page, *self.hour_buttons)
+        self.hours.currentItemChanged.connect(self.update_edit_actions)
+        self.refresh((None, (), (), (), (), ()))
+
+    def make_tab(self, title, columns, widths, *, hierarchy=False):
         page = QWidget()
         layout = QVBoxLayout(page)
-        tree = QTreeWidget()
+        tree = prepare_table(QTreeWidget(), columns, widths, hierarchy=hierarchy)
         tree.setAccessibleName(title)
-        tree.setUniformRowHeights(True)
-        tree.setHeaderLabels(columns)
-        tree.setColumnWidth(0, 220)
-        layout.addWidget(tree)
-        controls = QGridLayout()
-        buttons = []
-        for index, (title_text, callback) in enumerate(actions):
-            button = QPushButton(title_text)
-            button.clicked.connect(callback)
-            buttons.append(button)
-            controls.addWidget(button, index // 3, index % 3)
-        layout.addLayout(controls)
+        layout.addWidget(tree, 1)
         self.tabs.addTab(page, title)
-        return tree, buttons
+        return layout, tree
+
+    @staticmethod
+    def add_toolbar(layout, *controls, above=False):
+        row = QHBoxLayout()
+        for control in controls:
+            row.addWidget(control)
+        row.addStretch()
+        layout.insertLayout(0 if above else layout.count(), row)
 
     @staticmethod
     def make_item(texts, row=None):
         item = QTreeWidgetItem(list(texts))
         item.setData(0, Qt.ItemDataRole.UserRole, row)
+        for column, text in enumerate(texts):
+            item.setToolTip(column, text)
         return item
 
     @classmethod
@@ -227,11 +247,9 @@ class PlanPage(QWidget):
         self.preview = None
         for widget in (self.agenda, self.exams, self.hours):
             widget.clear()
-        self.tabs.setEnabled(self.semester is not None)
-        self.has_hours=any(row["kind"] in ("weekly","add_free") for row in rules)
-        self.quick_hours.setVisible(self.semester is not None and not self.has_hours)
+        self.tabs.setVisible(self.semester is not None and bool(self.subjects))
+        self.has_hours = any(row["kind"] in ("weekly", "add_free") for row in rules)
         self.show_hint()
-        self.agenda_buttons[1].setEnabled(False)
         self.exam_buttons[0].setEnabled(bool(self.subjects))
         for row in exams:
             day = row["exam_date"]
@@ -249,42 +267,55 @@ class PlanPage(QWidget):
                 row["weekday"] - 1] if kind == "weekly" else row["local_date"])
             self.item(self.hours, (labels[kind], day, "{:02d}:{:02d}".format(*divmod(row["start_min"], 60)),
                                   "{:02d}:{:02d}".format(*divmod(row["end_min"], 60))), row)
-        self.history_limit = 100
+        self.history_limit = 25
         self.render_agenda()
+        self.update_edit_actions()
 
-    def render_agenda(self):
-        upcoming = [row for row in self.blocks if row["status"] in ("scheduled","started")]
-        historical = [row for row in self.blocks if row["status"] not in ("scheduled","started")]
-        visible = historical[-self.history_limit:] + upcoming
+    def render_agenda(self, *, expand_history=False):
+        upcoming = [row for row in self.blocks if row["status"] in ("scheduled", "started")]
+        historical = [row for row in self.blocks if row["status"] not in ("scheduled", "started")]
         zone = calendar_zone()
         self.agenda.clear()
-        self.agenda.addTopLevelItems([
-            self.make_item((row["title"] or row["subject_name"],stamp(row["start_utc"],zone),
-                str((row["end_utc"]-row["start_utc"])//60),
+
+        def item_for(row):
+            return self.make_item((row["title"] or row["subject_name"], stamp(row["start_utc"], zone),
+                str((row["end_utc"] - row["start_utc"]) // 60),
                 f"{row['status'].capitalize()} {'· Pinned ' if row['pinned'] else ''}"
-                f"· {json.loads(row['reason_json'])}"),row)
-            for row in visible
-        ])
-        self.agenda_buttons[0].show()
-        self.agenda_buttons[1].hide()
-        self.agenda_buttons[6].setVisible(len(historical)>self.history_limit)
-        self.agenda_buttons[6].setEnabled(len(historical)>self.history_limit)
-        self.agenda_buttons[7].hide()
+                f"· {json.loads(row['reason_json'])}"), row)
+
+        self.agenda.addTopLevelItems([item_for(row) for row in upcoming])
+        if historical:
+            history = QTreeWidgetItem([f"Past blocks ({len(historical)})"])
+            self.agenda.addTopLevelItem(history)
+            history.addChildren([item_for(row) for row in reversed(historical[-self.history_limit:])])
+            history.setExpanded(expand_history)
+        if upcoming:
+            self.agenda.setCurrentItem(self.agenda.topLevelItem(0))
+        self.preview_button.setVisible(bool(self.leaves) and self.has_hours)
+        self.save_button.hide()
+        self.cancel_button.hide()
+        self.history_button.setVisible(len(historical) > self.history_limit)
         self.update_agenda_actions()
 
-    def update_agenda_actions(self,*_):
-        row=self.selected(self.agenda)
-        editable=bool(row and row["status"]=="scheduled" and self.preview is None)
-        for button in self.agenda_buttons[2:6]:
-            button.setEnabled(editable)
+    def update_agenda_actions(self, *_):
+        row = self.selected(self.agenda)
+        scheduled = bool(row and row["status"] == "scheduled" and self.preview is None)
+        started = bool(row and row["status"] == "started" and self.preview is None)
+        self.start_button.setVisible(scheduled or started)
+        self.start_button.setText("Open focus session" if started else "Start in FocusForge")
+        self.block_menu.setVisible(scheduled)
+
+    def update_edit_actions(self, *_):
+        for tree, buttons in ((self.exams, self.exam_buttons), (self.hours, self.hour_buttons)):
+            for control in buttons[1:]:
+                control.setEnabled(tree.currentItem() is not None)
 
     def more_history(self):
-        self.history_limit += 100
-        self.render_agenda()
+        self.history_limit += 25
+        self.render_agenda(expand_history=True)
 
     def cancel_preview(self):
         self.preview = None
-        self.agenda_buttons[1].setEnabled(False)
         self.show_hint()
         self.render_agenda()
 
@@ -318,11 +349,33 @@ class PlanPage(QWidget):
             self.write_requested.emit(remove_availability, (row["id"], row["kind"]), None)
 
     def show_hint(self):
-        self.message.setText(
-            "Create or choose a workspace to start planning." if self.semester is None else
-            "Set study hours to build your first plan." if not self.has_hours else
-            "Build a plan from your syllabus. Add exam dates to prioritize nearby deadlines."
-        )
+        if self.semester is None:
+            caption = "Create or choose a workspace to start planning."
+            action = ("Create workspace", self.workspace_requested)
+        elif not self.subjects:
+            caption = "Add a subject to start building your plan."
+            action = ("Add first subject", self.subject_requested)
+        elif not self.leaves:
+            caption = "Paste a syllabus so Study Plan has topics to schedule."
+            action = ("Add syllabus", self.syllabus_requested)
+        elif not self.has_hours:
+            caption = "Set the times you can study. The plan will fit syllabus topics into those hours."
+            action = None
+        elif any(row["status"] in ("scheduled", "started") for row in self.blocks):
+            caption = "Select a block to start studying, or preview a revised schedule."
+            action = None
+        else:
+            caption = "Preview a schedule from your syllabus. Add exam dates to prioritize nearby deadlines."
+            action = None
+        self.message.setText(caption)
+        self.setup_action = action[1] if action else None
+        self.setup_button.setText(action[0] if action else "")
+        self.setup_button.setVisible(action is not None)
+        self.quick_hours.setVisible(bool(self.leaves) and not self.has_hours)
+
+    def continue_setup(self):
+        if self.setup_action is not None:
+            self.setup_action.emit()
 
     def open_study_window(self):
         dialog=QDialog(self)
@@ -362,10 +415,8 @@ class PlanPage(QWidget):
         dialog.open()
 
     def generate(self):
-        if not self.has_hours:
-            self.open_study_window()
-        else:
-            self.preview_requested.emit(self.semester,25)
+        if self.semester is not None and self.leaves and self.has_hours:
+            self.preview_requested.emit(self.semester, 25)
 
     def show_preview(self, result):
         self.preview = result
@@ -384,14 +435,14 @@ class PlanPage(QWidget):
                      for work in result.remaining)
         self.agenda.addTopLevelItems(items)
         self.message.setText(" · ".join(result.conflicts) if result.conflicts else
-            f"{len(result.allocations)} proposed blocks. "
+            f"Preview: {len(result.allocations)} proposed blocks. "
             f"{sum(work.demand for work in result.remaining)} minutes unscheduled.")
-        self.agenda_buttons[0].hide()
-        self.agenda_buttons[1].show()
-        self.agenda_buttons[1].setEnabled(not result.conflicts)
-        self.agenda_buttons[6].hide()
-        self.agenda_buttons[7].show()
-        self.agenda_buttons[7].setEnabled(True)
+        self.tabs.setCurrentIndex(0)
+        self.preview_button.hide()
+        self.save_button.show()
+        self.save_button.setEnabled(not result.conflicts)
+        self.history_button.hide()
+        self.cancel_button.show()
         self.update_agenda_actions()
 
     def apply(self):
@@ -426,5 +477,5 @@ class PlanPage(QWidget):
 
     def start_block(self):
         row = self.selected(self.agenda)
-        if row is not None and row["status"]=="scheduled" and self.preview is None:
+        if row and row["status"] in ("scheduled", "started") and self.preview is None:
             self.start_requested.emit(row)

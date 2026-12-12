@@ -1,6 +1,6 @@
 # AcademicOS
 
-AcademicOS is an offline academic workspace. Keep each academic year's subjects, syllabus, daily checklist, and PDFs together.
+AcademicOS is an offline academic workspace. Keep each academic year's subjects, syllabus, daily checklist, study plan, focus sessions, and PDFs together.
 
 On Omarchy, open Apps with **Super + Alt + Space** and search for **AcademicOS** after installation.
 
@@ -43,7 +43,9 @@ academicos
 2. Add your first subject. Choose **Paste syllabus**, paste all your units, and choose **Review paste**. Correct unit and topic names in the preview before saving.
 3. On **Today**, pick a suggested topic, add one from the syllabus, or create your own task. Use **Complete & mark topic covered** if you also want to update syllabus coverage.
 4. Open **PDFs**, choose a subject, and upload files directly or create a folder first. Uploaded copies are included in backups.
-5. On **Today**, open **Workspace options** to rename the year or open **Backup & data**.
+5. In **Study Plan**, set the hours you can study, preview the next 14 days, and save the plan. Optional exam dates help prioritize topics.
+6. Start the next block from **Today** or start a session in **FocusForge** for any subject. A syllabus topic or linked task can open FocusForge with the topic selected. FocusForge keeps one session open at a time.
+7. On **Today**, open **Workspace options** to rename the year or open **Backup & data**.
 
 The profile lives in `$XDG_DATA_HOME/academicos` or `~/.local/share/academicos`. The ZIP contains readable academic data. Keep it somewhere private.
 

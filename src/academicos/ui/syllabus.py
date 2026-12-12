@@ -256,6 +256,7 @@ class SyllabusPage(QWidget):
     history_requested = Signal(int)
     note_requested = Signal(int)
     topic_requested = Signal(int)
+    focus_requested = Signal(object, object)
     pdf_requested = Signal(int)
     originals_requested = Signal(int)
     subject_requested = Signal()
@@ -337,6 +338,8 @@ class SyllabusPage(QWidget):
             control.hide()
         self.add_today = button("Add to Today", lambda: self.topic_requested.emit(self.selected()[0]))
         detail_layout.addWidget(self.add_today)
+        self.study_topic = button("Open in FocusForge", self.open_topic_focus)
+        detail_layout.addWidget(self.study_topic)
         detail_layout.addWidget(self.more)
         detail_layout.addWidget(label("PDFs", "SectionTitle"))
         self.pdf_button = button("Open subject PDFs", lambda: self.pdf_requested.emit(self.subject.currentData()))
@@ -561,6 +564,7 @@ class SyllabusPage(QWidget):
             control.setEnabled(leaf)
         self.selection_title.setText(item.text(0) if item else "Select a topic")
         self.add_today.setEnabled(leaf)
+        self.study_topic.setEnabled(leaf)
         self.selection_hint.setText(
             "Use the Covered checkbox in the syllabus." if leaf else
             "Use Entry actions to add or edit topics." if item else
@@ -569,6 +573,11 @@ class SyllabusPage(QWidget):
         if topic:
             self.coverage.setCurrentIndex(self.coverage.findData(topic[1]))
         self.update_coverage_button()
+
+    def open_topic_focus(self):
+        topic = self.selected()
+        if topic and topic[2]:
+            self.focus_requested.emit(self.subject.currentData(), topic[0])
 
     def update_coverage_button(self,*_):
         topic=self.selected()

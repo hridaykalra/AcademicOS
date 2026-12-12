@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.0 development build
+
+- Open Study Plan and FocusForge directly from the workspace sidebar.
+- Preview and save a syllabus-based schedule, prioritize exams, and start the next block from Today.
+- Open FocusForge from a syllabus topic or linked task. The timer keeps running when you browse another workspace, with a shortcut back to the open session.
+
 ## 0.5.0 development build
 
 - Organize the sidebar around Today, Subjects, and PDFs, with the academic-year selector below the app name and **+ Add** in the page header.

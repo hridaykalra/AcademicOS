@@ -22,8 +22,8 @@ from ..application.coursework import deliver_coursework_reminders, read_coursewo
 from ..application.materials import download_pdf, read_materials, read_pdf_folders
 from ..application.reports import read_report, report_options
 from ..application.revisions import backfill
-from ..application.plans import expire_blocks, make_preview, next_block_expiry, read_plan
-from ..application.study import Sample, read_study, recover, start
+from ..application.plans import expire_blocks, make_preview, next_block_expiry, next_study_block, read_plan
+from ..application.study import Sample, current_focus, read_study, recover, start
 from ..application.syllabus import (
     read_note, read_original_pastes, read_syllabus, subject_coverages, topic_history, workspace_coverage,
 )
@@ -73,15 +73,21 @@ class Shell(QMainWindow):
         self.syllabus.note_requested.connect(self.load_note)
         self.syllabus.subject_requested.connect(self.add_subject)
         self.syllabus.topic_requested.connect(self.add_syllabus_task)
+        self.syllabus.focus_requested.connect(self.open_focus)
         self.syllabus.pdf_requested.connect(self.open_subject_pdfs)
         self.syllabus.originals_requested.connect(self.load_originals)
         self.focus = FocusPage()
         self.focus.write_requested.connect(self.write)
         self.focus.checkpoint_requested.connect(self.focus_checkpoint)
+        self.focus.setup_requested.connect(self.add_subject)
+        self.focus.workspace_requested.connect(lambda key: self.switch_workspace(key, keep_focus=True))
         self.plan = PlanPage()
         self.plan.write_requested.connect(self.write)
         self.plan.preview_requested.connect(self.preview_plan)
         self.plan.start_requested.connect(self.start_plan_block)
+        self.plan.workspace_requested.connect(self.add_year)
+        self.plan.subject_requested.connect(self.add_subject)
+        self.plan.syllabus_requested.connect(self.add_unit)
         self.preview_stop = None
         self.cancel_generation = QPushButton("&Cancel generation")
         self.cancel_generation.hide()
@@ -109,8 +115,8 @@ class Shell(QMainWindow):
             (self.editor,"Workspace","workspace","Study","",True),
             (self.syllabus,"Subjects","subjects","Study","Paste syllabus units and track topic coverage.",False),
             (self.materials,"PDFs","materials","Study","",False),
-            (self.plan,"Study plan","plan","Study","",True),
-            (self.focus,"FocusForge","focus","Study","",True),
+            (self.plan,"Study Plan","plan","Study","",False),
+            (self.focus,"FocusForge","focus","Study","",False),
             (self.backup,"Backup & data","data","Data","",True),
             (self.coursework,"Coursework","coursework","Extra tools","Manage assignments, practicals and due dates.",True),
             (self.timetable,"Timetable","timetable","Extra tools","Manage weekly classes and mark attendance.",True),
@@ -128,6 +134,8 @@ class Shell(QMainWindow):
             self.navigation.add_menu.addAction(title).triggered.connect(action)
         self.new_folder = self.navigation.add_menu.addAction("New folder")
         self.new_folder.triggered.connect(self.materials.new_folder)
+        self.new_exam = self.navigation.add_menu.addAction("Add exam")
+        self.new_exam.triggered.connect(self.add_exam)
         self.navigation.add_menu.aboutToShow.connect(self.update_add_menu)
 
         self.today.open_workspace.connect(self.add_year)
@@ -140,6 +148,9 @@ class Shell(QMainWindow):
         self.today.add_suggestion.connect(self.add_syllabus_task)
         self.today.rename_workspace.connect(self.rename_active_workspace)
         self.today.backup_requested.connect(lambda: self.navigation.setCurrentWidget(self.backup))
+        self.today.plan_requested.connect(lambda: self.navigation.setCurrentWidget(self.plan))
+        self.today.focus_requested.connect(self.open_focus)
+        self.today.block_requested.connect(self.start_plan_block)
         self.editor.subject_requested.connect(self.open_subject)
         self.navigation.currentChanged.connect(self.page_changed)
         self.navigation.period_changed.connect(self.switch_workspace)
@@ -163,6 +174,13 @@ class Shell(QMainWindow):
     def update_add_menu(self):
         self.new_folder.setVisible(self.navigation.currentWidget() is self.materials
                                    and not self.materials.folder_mode)
+        self.new_exam.setVisible(self.navigation.currentWidget() is self.plan)
+
+    def add_exam(self):
+        if self.active_subjects:
+            self.plan.exam_editor(None)
+        else:
+            self.add_subject()
 
     def add_year(self):
         self.editor.create_year()
@@ -271,14 +289,16 @@ class Shell(QMainWindow):
         if ok:
             self.write(rename_workspace, (self.active_workspace, title), None)
 
-    def switch_workspace(self, key):
-        self.navigate_without_loading(self.today)
+    def switch_workspace(self, key, *, keep_focus=False):
+        if not keep_focus:
+            self.navigate_without_loading(self.today)
+
         def selected(_, error):
-            if not error:
-                self.editor.active = key
-                self.materials.show_folders()
-            else:
+            if error:
                 self.read_workspace()
+            else:
+                self.editor.active = key
+
         self.write(select_semester, (key,), selected)
 
     def arm_plan_timer(self, deadline):
@@ -341,31 +361,57 @@ class Shell(QMainWindow):
                                         cancelled=stop.is_set), loaded)
 
     def start_plan_block(self, row):
-        if row and row["status"] == "scheduled":
-            self.start_study(row["subject"],row["topic"],row["purpose"],row["id"])
+        if not row:
+            return
+        if row["status"] == "started":
+            self.open_focus()
+        elif row["status"] == "scheduled":
+            self.start_study(row["subject"], row["topic"], row["purpose"], row["id"])
 
     def start_review(self,row):
         self.start_study(row["subject"],row["topic"],"review")
 
     def start_study(self,subject,topic,purpose,block=None):
         sample=Sample.now()
-        def started(_,error):
+        def started(session, error):
             if error:
                 self.statusBar().showMessage(error)
+                if block is not None:
+                    self.refresh_current_study_page()
                 return
-            self.focus.anchor=sample
-            self.navigation.setCurrentWidget(self.focus)
-        self.submit(lambda:self.workspace.write(start,subject,topic,"",purpose,sample,
-                                                uuid4().hex,block),started)
+            if session is not None:
+                self.focus.anchor = sample
+            else:
+                self.statusBar().showMessage("Finish the open session before starting this block.")
+            self.open_focus()
 
-    def load_focus(self):
-        self.submit(lambda: read_study(self.workspace.database,active_only=True), self.show_focus)
+        def start_or_open():
+            if block is not None and current_focus(self.workspace.database):
+                return None
+            return self.workspace.write(start, subject, topic, "", purpose, sample, uuid4().hex, block)
 
-    def show_focus(self, data, error):
-        if error:
-            self.statusBar().showMessage(error)
-        else:
-            self.focus.refresh(data)
+        self.submit(start_or_open, started)
+
+    def refresh_current_study_page(self):
+        if self.navigation.currentWidget() is self.plan:
+            self.load_plan()
+        elif self.navigation.currentWidget() is self.today:
+            self.read_workspace()
+
+    def open_focus(self, subject=None, topic=None):
+        self.navigate_without_loading(self.focus)
+        self.load_focus(subject=subject, topic=topic)
+
+    def load_focus(self, *, subject=None, topic=None):
+        def loaded(data, error):
+            if error:
+                self.statusBar().showMessage(error)
+            else:
+                self.focus.refresh(data, self.active_workspace)
+                if subject is not None:
+                    self.focus.prefill(subject, topic)
+
+        self.submit(lambda: read_study(self.workspace.database, active_only=True), loaded)
 
     def focus_checkpoint(self, command, args, callback):
         def done(paused, error):
@@ -374,6 +420,8 @@ class Shell(QMainWindow):
                 self.statusBar().showMessage(error)
             elif paused:
                 self.load_focus()
+                if self.navigation.currentWidget() is self.today:
+                    self.read_workspace()
         self.submit(lambda: self.workspace.write(command, *args), done)
 
     def load_materials(self,subject,search,*,after=None):
@@ -567,7 +615,9 @@ class Shell(QMainWindow):
             semester = snapshot[1]
             return (snapshot, read_tasks(self.workspace.database, semester, day, include_all=True),
                     next_block_expiry(self.workspace.database),
-                    workspace_coverage(self.workspace.database, semester))
+                    workspace_coverage(self.workspace.database, semester),
+                    next_study_block(self.workspace.database, semester),
+                    current_focus(self.workspace.database, semester) if semester is not None else None)
         def loaded(snapshot, error):
             if not error:
                 self.checklist_date = day
@@ -579,10 +629,10 @@ class Shell(QMainWindow):
         if error:
             self.statusBar().showMessage(error)
             return
-        workspace, daily, deadline, coverage = snapshot
+        workspace, daily, deadline, coverage, block, focus = snapshot
         self.arm_plan_timer(deadline)
         self.editor.refresh(workspace)
-        self.today.refresh(workspace, daily, coverage)
+        self.today.refresh(workspace, daily, coverage, block, focus)
         records,active=workspace
         self.active_subjects = [row for row in records["subject"] if row.parent == active and not row.archived]
         if active != self.active_workspace:
@@ -650,6 +700,12 @@ class Shell(QMainWindow):
                         self.show_workspace(snapshot, issue)
                         if not issue:
                             self.open_subject(result)
+                    self.read_workspace(ready)
+                elif command is select_semester and self.navigation.currentWidget() is self.focus:
+                    def ready(snapshot, issue):
+                        self.show_workspace(snapshot, issue)
+                        if not issue:
+                            self.load_focus()
                     self.read_workspace(ready)
                 elif command is rename_subject or command is archive_record:
                     def ready(snapshot, issue):

@@ -148,6 +148,17 @@ def finish(db, session, before, now, recall, confidence, difficulty, accomplishm
     return session
 
 
+def current_focus(database, semester=None):
+    """Return the open session summary, optionally scoped to a workspace."""
+    with closing(connect(database)) as db:
+        row = db.execute("""SELECT a.state,a.plan_block,s.name AS subject_name,t.title AS topic_title
+            FROM study_session a JOIN subject s ON s.id=a.subject
+            LEFT JOIN topic t ON t.id=a.topic
+            WHERE (? IS NULL OR s.semester=?) AND a.state IN ('running','paused')""",
+            (semester, semester)).fetchone()
+        return dict(row) if row else None
+
+
 def read_study(database, *, active_only=False):
     with closing(connect(database)) as db:
         subjects = workspace_subjects(db, active_only)
@@ -156,11 +167,12 @@ def read_study(database, *, active_only=False):
             AND NOT EXISTS (SELECT 1 FROM topic p WHERE p.id=t.parent_topic AND p.archived=1)
             AND NOT EXISTS (SELECT 1 FROM topic c WHERE c.parent_topic=t.id AND c.archived=0)
             ORDER BY u.position,t.position,t.id""")]
-        sessions = [dict(r) for r in db.execute("""SELECT s.*, subject.name AS subject_name,
-            t.title AS topic_title, o.recall, o.confidence, o.experienced_difficulty,
+        sessions = [dict(r) for r in db.execute("""SELECT s.*, subject.name AS subject_name, subject.semester AS workspace,
+            semester.name AS workspace_name,t.title AS topic_title, o.recall, o.confidence, o.experienced_difficulty,
             coalesce((SELECT sum(focused_seconds) FROM focus_segment f WHERE f.study_session=s.id),0)
                 AS focused
             FROM study_session s JOIN subject ON subject.id=s.subject
+            JOIN semester ON semester.id=subject.semester
             LEFT JOIN topic t ON t.id=s.topic LEFT JOIN outcome o ON o.study_session=s.id
             WHERE s.state <> 'discarded' AND (?=0 OR s.state IN ('paused','running')
                 OR subject.semester=(SELECT json_extract(value_json,'$') FROM setting

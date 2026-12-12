@@ -2,14 +2,15 @@
 
 from uuid import uuid4
 
-from PySide6.QtCore import QTimer, Qt, Signal
+from PySide6.QtCore import QDateTime, QTimer, Qt, Signal
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QFrame, QHBoxLayout,
-    QInputDialog, QLabel, QLineEdit, QPushButton, QTreeWidget, QTreeWidgetItem,
+    QInputDialog, QLabel, QLineEdit, QPushButton, QSizePolicy, QTreeWidget, QTreeWidgetItem,
     QVBoxLayout, QWidget,
 )
 
 from ..application.study import Sample, checkpoint, correct_focus, correct_outcome, finish, resume, start
+from .panels import actions_menu, button, label, panel, prepare_table
 
 
 def duration(seconds):
@@ -19,7 +20,7 @@ def duration(seconds):
 
 
 class OutcomeDialog(QDialog):
-    def __init__(self, has_topic, parent):
+    def __init__(self, has_topic, parent, *, correction=False):
         super().__init__(parent)
         self.setWindowTitle("Finish study session")
         form = QFormLayout(self)
@@ -27,9 +28,19 @@ class OutcomeDialog(QDialog):
         self.confidence = self.choices(form, "Confidence", ("Low", "Medium", "High"))
         self.difficulty = self.choices(form, "Difficulty", ("Low", "Medium", "High"))
         self.accomplishment = QLineEdit()
-        form.addRow("Accomplishment", self.accomplishment)
+        form.addRow("Accomplishment" if not correction else "Reason", self.accomplishment)
+        if not correction:
+            details = QCheckBox("Add notes or more detail")
+            form.insertRow(1, details)
+            advanced = (self.confidence, self.difficulty, self.accomplishment)
+            for field in advanced:
+                form.setRowVisible(field, False)
+            def show_details(visible):
+                for field in advanced:
+                    form.setRowVisible(field, visible)
+            details.toggled.connect(show_details)
         self.covered = QCheckBox("Mark topic covered")
-        self.covered.setEnabled(has_topic)
+        self.covered.setVisible(has_topic)
         form.addRow(self.covered)
         self.error = QLabel()
         self.error.setWordWrap(True)
@@ -37,6 +48,7 @@ class OutcomeDialog(QDialog):
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel
         )
+        buttons.button(QDialogButtonBox.StandardButton.Save).setText("Save session" if not correction else "Save correction")
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         form.addRow(buttons)
@@ -54,12 +66,16 @@ class OutcomeDialog(QDialog):
 class FocusPage(QWidget):
     write_requested = Signal(object, object, object)
     checkpoint_requested = Signal(object, object, object)
+    setup_requested = Signal()
+    workspace_requested = Signal(int)
 
     def __init__(self):
         super().__init__()
         self.active = self.anchor = None
+        self.workspace = None
         self.leaves = []
         layout = QVBoxLayout(self)
+        self.setup_panel, setup = panel("Start a focus session")
         fields = QFormLayout()
         self.subject = QComboBox()
         self.topic = QComboBox()
@@ -78,15 +94,14 @@ class FocusPage(QWidget):
         self.options.toggled.connect(lambda visible:(
             fields.setRowVisible(self.goal,visible),fields.setRowVisible(self.purpose,visible)))
         self.subject.currentIndexChanged.connect(self.choose_subject)
-        layout.addLayout(fields)
+        setup.addLayout(fields)
         timer_panel=QFrame()
         timer_panel.setObjectName("StudyHero")
         timer_layout=QVBoxLayout(timer_panel)
         timer_layout.setContentsMargins(18,12,18,14)
         timer_layout.setSpacing(6)
-        state=QLabel("FOCUSED TIME")
-        state.setObjectName("HeroLabel")
-        timer_layout.addWidget(state)
+        self.timer_label = label("Focused time", "HeroLabel")
+        timer_layout.addWidget(self.timer_label)
         self.clock=QLabel()
         self.clock.setObjectName("FocusClock")
         self.clock.setAccessibleName("Focused time")
@@ -99,36 +114,38 @@ class FocusPage(QWidget):
         self.primary = QPushButton()
         self.primary.setObjectName("Primary")
         self.primary.clicked.connect(self.toggle)
-        self.interrupt = QPushButton("&Interrupt")
-        self.interrupt.clicked.connect(lambda: self.pause("Interruption"))
-        self.finish_button = QPushButton("&Finish")
-        self.finish_button.clicked.connect(self.finish_session)
-        self.discard = QPushButton("&Discard")
-        self.discard.clicked.connect(self.discard_session)
-        for button in (self.primary, self.interrupt, self.finish_button, self.discard):
-            actions.addWidget(button)
+        self.finish_button = button("&Finish", self.finish_session)
+        self.session_menu, (self.interrupt, self.discard) = actions_menu(self, (
+            ("Pause for an interruption", lambda: self.pause("Interruption")),
+            ("Discard session", self.discard_session),
+        ), "Session actions")
+        self.add_subject = button("Add a subject", self.setup_requested.emit, primary=True)
+        self.jump_workspace = button("Go to session workspace", self.open_session_workspace, primary=True)
+        for control in (self.primary, self.finish_button, self.session_menu, self.add_subject, self.jump_workspace):
+            actions.addWidget(control)
         actions.addStretch()
         timer_layout.addLayout(actions)
         layout.addWidget(timer_panel)
-        recent=QLabel("Recent sessions")
-        recent.setObjectName("SectionTitle")
-        layout.addWidget(recent)
-        self.history = QTreeWidget()
+        layout.addWidget(self.setup_panel)
+
+        recent, recent_layout = panel("Recent sessions")
+        recent.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
+        self.history_hint = label("Finished sessions will appear here.")
+        recent_layout.addWidget(self.history_hint)
+        self.history = prepare_table(QTreeWidget(), ["Session", "Date", "Focused", "Elapsed"],
+                                     [110, 88, 88], minimum=120)
         self.history.setAccessibleName("Recent FocusForge sessions")
-        self.history.setHeaderLabels(["Recent study", "Focused", "Elapsed"])
-        self.history.setRootIsDecorated(False)
-        self.history.setColumnWidth(0,270)
-        self.history.setColumnWidth(1,130)
-        layout.addWidget(self.history)
-        correction = QPushButton("Correct focused time")
-        correction.clicked.connect(self.correct)
-        history_actions=QHBoxLayout()
-        history_actions.addWidget(correction)
-        outcome = QPushButton("Correct learning outcome")
-        outcome.clicked.connect(self.correct_learning)
-        history_actions.addWidget(outcome)
-        history_actions.addStretch()
-        layout.addLayout(history_actions)
+        recent_layout.addWidget(self.history)
+        self.history_menu, _ = actions_menu(self, (
+            ("Correct focused time", self.correct),
+            ("Correct learning outcome", self.correct_learning),
+        ), "Session history actions")
+        self.history.currentItemChanged.connect(
+            lambda item, _: self.history_menu.setEnabled(item is not None))
+        self.history_menu.setEnabled(False)
+        recent_layout.addWidget(self.history_menu, 0, Qt.AlignmentFlag.AlignLeft)
+        layout.addWidget(recent)
+        layout.addStretch()
         self.timer = QTimer(self)
         self.timer.setInterval(1000)
         self.timer.timeout.connect(self.tick)
@@ -143,19 +160,20 @@ class FocusPage(QWidget):
                 self.topic.addItem(title, key)
         self.topic.setCurrentIndex(max(0, self.topic.findData(selection)))
 
-    def refresh(self, data):
+    def refresh(self, data, workspace):
+        self.workspace = workspace
         subjects, self.leaves, sessions = data
         was_active=self.active is not None
         self.active = next((r for r in sessions if r["state"] in ("running", "paused")), None)
-        selected = self.active["subject"] if self.active else self.subject.currentData()
+        selected = self.active["subject"] if self.session_here else self.subject.currentData()
         self.subject.blockSignals(True)
         self.subject.clear()
-        for key, name, period in subjects:
-            self.subject.addItem(f"{name} · {period}", key)
+        for key, name, _ in subjects:
+            self.subject.addItem(name, key)
         self.subject.setCurrentIndex(max(0, self.subject.findData(selected)))
         self.subject.blockSignals(False)
         self.choose_subject()
-        if self.active:
+        if self.session_here:
             self.topic.setCurrentIndex(max(0, self.topic.findData(self.active["topic"])))
             self.goal.setText(self.active["goal"] or "")
             self.purpose.setCurrentIndex(self.purpose.findData(self.active["purpose"]))
@@ -167,35 +185,68 @@ class FocusPage(QWidget):
             if row["state"] != "finished":
                 continue
             item = QTreeWidgetItem([
-                row["topic_title"] or row["subject_name"], duration(row["focused"]),
-                duration(row["end_utc"] - row["start_utc"]),
+                row["topic_title"] or row["subject_name"],
+                QDateTime.fromSecsSinceEpoch(row["start_utc"]).toString("dd MMM yyyy"),
+                duration(row["focused"]), duration(row["end_utc"] - row["start_utc"]),
             ])
             item.setData(0, Qt.ItemDataRole.UserRole, row)
             self.history.addTopLevelItem(item)
         self.sync()
 
+    @property
+    def session_here(self):
+        return self.active is not None and self.active["workspace"] == self.workspace
+
+    def open_session_workspace(self):
+        if self.active is not None:
+            self.workspace_requested.emit(self.active["workspace"])
+
+    def prefill(self, subject, topic):
+        index = self.subject.findData(subject)
+        if self.active is None and index >= 0:
+            self.subject.setCurrentIndex(index)
+            self.topic.setCurrentIndex(max(0, self.topic.findData(topic)))
+            self.purpose.setCurrentIndex(self.purpose.findData("learn"))
+            self.goal.clear()
+            self.primary.setFocus()
+
     def sync(self):
         running = self.active is not None and self.active["state"] == "running"
-        self.primary.setText("&Pause" if running else "&Resume" if self.active else "&Start focus session")
-        self.primary.setEnabled(bool(self.active) or self.subject.count() > 0)
-        for button in (self.interrupt,self.finish_button,self.discard):
-            button.setVisible(self.active is not None)
+        can_start = self.active is None and self.subject.count() > 0
+        other_session = self.active is not None and not self.session_here
+        ready = can_start or self.session_here
+        self.setup_panel.setVisible(can_start)
+        self.timer_label.setVisible(ready)
+        self.clock.setVisible(ready)
+        self.primary.setVisible(ready)
+        self.primary.setText("&Pause" if running else "&Resume" if self.session_here else "&Start focus session")
+        self.primary.setEnabled(ready)
+        self.finish_button.setVisible(self.session_here)
+        self.session_menu.setVisible(self.session_here)
         self.interrupt.setEnabled(running)
-        self.finish_button.setEnabled(self.active is not None)
-        self.discard.setEnabled(self.active is not None)
-        for field in (self.subject, self.topic, self.goal, self.purpose):
-            field.setEnabled(self.active is None)
-        if running:
+        self.jump_workspace.setVisible(other_session)
+        self.add_subject.setVisible(self.active is None and not self.subject.count())
+        self.add_subject.setText("Add a subject" if self.workspace is not None else "Create workspace")
+        if running and not self.timer.isActive():
             self.timer.start()
-        else:
+        elif not running:
             self.timer.stop()
+        self.history_hint.setVisible(self.history.topLevelItemCount() == 0)
+        self.history.setVisible(self.history.topLevelItemCount() > 0)
+        self.history_menu.setVisible(self.history.topLevelItemCount() > 0)
         self.render_clock()
 
     def render_clock(self):
+        if self.active and not self.session_here:
+            self.elapsed.setText(f"A session is open in {self.active['workspace_name']}.")
+            return
         if not self.active:
             self.clock.setText("00:00:00")
-            self.elapsed.setText("Ready to start" if self.subject.count()
-                                 else "Add a subject in Workspace to start studying.")
+            self.elapsed.setText(
+                "Choose a subject below or start a block from Study Plan." if self.subject.count() else
+                "Add a subject to start a focus session." if self.workspace is not None else
+                "Create or choose a workspace to start a focus session."
+            )
             return
         now = Sample.now()
         extra = 0
@@ -205,7 +256,8 @@ class FocusPage(QWidget):
         elapsed = max(focused, now.wall - self.active["start_utc"])
         self.clock.setText(duration(focused))
         state="In progress" if self.active["state"]=="running" else "Paused"
-        self.elapsed.setText(f"{state}  ·  Elapsed {duration(elapsed)}")
+        title = self.active["topic_title"] or self.active["subject_name"]
+        self.elapsed.setText(f"{title} · {state} · Elapsed {duration(elapsed)}")
 
     def tick(self):
         self.render_clock()
@@ -228,6 +280,8 @@ class FocusPage(QWidget):
                 self.checkpoint_requested.emit(checkpoint, (self.active["id"], anchor, now), stored)
 
     def toggle(self):
+        if self.active and not self.session_here:
+            return
         sample = Sample.now()
         if self.active and self.active["state"] == "running":
             self.pause()
@@ -316,7 +370,7 @@ class FocusPage(QWidget):
         if item is None:
             return
         row = item.data(0, Qt.ItemDataRole.UserRole)
-        dialog = OutcomeDialog(False, self)
+        dialog = OutcomeDialog(False, self, correction=True)
         dialog.setWindowTitle("Correct learning outcome")
         dialog.covered.hide()
         dialog.accomplishment.clear()

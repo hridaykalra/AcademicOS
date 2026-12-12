@@ -13,7 +13,7 @@ os.environ.pop("QT_QPA_PLATFORMTHEME", None)
 from PySide6.QtCore import QTimer, Qt
 from PySide6.QtGui import QAccessible
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QFileDialog, QInputDialog, QMessageBox
+from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QCheckBox, QFileDialog, QInputDialog, QMessageBox
 
 from academicos.storage.database import initialize
 from academicos.ui.coursework import CourseworkDialog
@@ -305,13 +305,13 @@ class DesktopTests(unittest.TestCase):
                 self.assertEqual(shell.size().toTuple(), (1366, 768))
                 navigation = shell.navigation
                 self.assertEqual([navigation.list.item(i).text() for i in range(navigation.list.count())],
-                                 ["Today", "Subjects", "PDFs"])
+                                 ["Today", "Subjects", "PDFs", "Study Plan", "FocusForge"])
                 self.assertIs(navigation.period.parentWidget(), navigation.sidebar)
                 self.assertFalse(navigation.sidebar.isAncestorOf(navigation.add_control))
                 self.assertFalse(navigation.add_control.visibleRegion().isEmpty())
                 actions = {action.text(): action for action in navigation.add_menu.actions()}
                 self.assertEqual(list(actions), ["New workspace", "New subject", "Add syllabus", "New task",
-                                                 "Upload PDFs", "New folder"])
+                                                 "Upload PDFs", "New folder", "Add exam"])
                 navigation.add_menu.aboutToShow.emit()
                 self.assertFalse(actions["New folder"].isVisible())
                 first = create_workspace("2026–2027")
@@ -460,6 +460,138 @@ class DesktopTests(unittest.TestCase):
                 scroll = shell.navigation.stack.currentWidget()
                 scroll.ensureWidgetVisible(shell.syllabus.paste_button)
                 self.assertFalse(shell.syllabus.paste_button.visibleRegion().isEmpty())
+            finally:
+                self.wait_for(shell.navigation.isEnabled)
+                shell.close()
+
+    def test_study_plan_hands_off_to_focusforge_and_stays_workspace_scoped(self):
+        from datetime import timedelta
+
+        from academicos.application.plans import read_plan
+        from academicos.application.syllabus import accept_outline, workspace_coverage
+        from academicos.application.tasks import add_topic_task, local_day
+        from academicos.application.workspace import Record, Workspace, create_workspace, save_record, select_semester
+
+        with TemporaryDirectory() as directory:
+            profile = Path(directory)
+            database = profile / "academic.sqlite3"
+            initialize(database)
+            write = Workspace(database).write
+            first_day = local_day().isoformat()
+            last_day = (local_day() + timedelta(days=365)).isoformat()
+            first = write(create_workspace, "First Year", first_day, last_day)
+            subject = write(save_record, "subject", Record(0, "Mechanics", first, False))
+            write(accept_outline, subject, "Unit I: Motion\n  Acceleration\n  Momentum", "outline")
+            second = write(create_workspace, "Second Year", first_day, last_day)
+            write(save_record, "subject", Record(0, "History", second, False))
+            write(select_semester, first)
+            shell = Shell(profile, database)
+            shell.resize(1366, 768)
+            shell.show()
+
+            def save(dialog):
+                dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Save).click()
+
+            try:
+                self.wait_for(shell.navigation.isEnabled)
+                self.assertFalse(shell.today.plan_button.visibleRegion().isEmpty())
+                shell.today.plan_button.click()
+                self.wait_for(lambda: shell.navigation.isEnabled() and shell.plan.quick_hours.isVisible())
+                self.assertFalse(shell.plan.quick_hours.visibleRegion().isEmpty())
+                shell.plan.quick_hours.click()
+                hours = next(dialog for dialog in shell.plan.findChildren(QDialog) if dialog.isVisible())
+                hours.findChild(QCheckBox).setChecked(True)
+                save(hours)
+                self.wait_for(lambda: shell.navigation.isEnabled() and shell.plan.preview_button.isVisible())
+                shell.navigation.add_menu.aboutToShow.emit()
+                self.assertTrue(shell.new_exam.isVisible())
+                shell.new_exam.trigger()
+                exam = next(dialog for dialog in shell.plan.findChildren(ExamDialog) if dialog.isVisible())
+                exam.title.setText("Mechanics assessment")
+                exam.day.setDate(exam.day.date().addDays(5))
+                save(exam)
+                self.wait_for(lambda: shell.navigation.isEnabled() and shell.plan.exams.topLevelItemCount() == 1)
+                shell.plan.preview_button.click()
+                self.wait_for(lambda: shell.navigation.isEnabled() and shell.plan.save_button.isEnabled()
+                              and shell.plan.save_button.isVisible())
+                self.assertIn("proposed blocks", shell.plan.message.text())
+                self.assertTrue(shell.plan.preview.allocations)
+                with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
+                    shell.plan.save_button.click()
+                    self.wait_for(lambda: shell.navigation.isEnabled() and shell.plan.start_button.isVisible())
+                block = shell.plan.selected(shell.plan.agenda)
+                self.assertIsNotNone(block)
+                self.assertEqual(block["subject"], subject)
+                shell.navigation.setCurrentWidget(shell.today)
+                self.wait_for(lambda: shell.navigation.isEnabled() and shell.today.next_block is not None)
+                self.assertIn(block["title"], shell.today.study_caption.text())
+                shell.today.focus_button.click()
+                self.wait_for(lambda: shell.navigation.isEnabled() and shell.focus.active is not None)
+                session = shell.focus.active["id"]
+                self.assertEqual(shell.focus.active["plan_block"], block["id"])
+                self.assertEqual(shell.focus.active["topic"], block["topic"])
+                self.assertEqual(shell.focus.active["state"], "running")
+
+                shell.switch_workspace(second)
+                self.wait_for(lambda: shell.navigation.isEnabled() and shell.active_workspace == second)
+                self.assertIsNone(shell.today.next_block)
+                self.assertEqual(shell.today.study_caption.text(), "Study tools")
+                shell.today.plan_button.click()
+                self.wait_for(shell.navigation.isEnabled)
+                self.assertEqual(shell.plan.semester, second)
+                self.assertEqual(shell.plan.agenda.topLevelItemCount(), 0)
+                self.assertEqual(shell.plan.setup_button.text(), "Add syllabus")
+                shell.navigation.setCurrentWidget(shell.focus)
+                self.wait_for(shell.navigation.isEnabled)
+                self.assertIn("First Year", shell.focus.elapsed.text())
+                self.assertTrue(shell.focus.jump_workspace.isVisible())
+                self.assertFalse(shell.focus.clock.isVisible())
+                self.assertEqual(shell.focus.history.topLevelItemCount(), 0)
+                shell.focus.jump_workspace.click()
+                self.wait_for(lambda: shell.navigation.isEnabled() and shell.focus.session_here)
+                self.assertEqual(shell.active_workspace, first)
+                self.assertEqual(shell.focus.active["id"], session)
+                self.assertTrue(shell.focus.clock.isVisible())
+                shell.focus.primary.click()
+                self.wait_for(lambda: shell.navigation.isEnabled() and shell.focus.active["state"] == "paused")
+                shell.focus.primary.click()
+                self.wait_for(lambda: shell.navigation.isEnabled() and shell.focus.active["state"] == "running")
+                shell.focus.finish_button.click()
+                self.wait_for(lambda: shell.navigation.isEnabled() and shell.focus.findChild(OutcomeDialog) is not None)
+                outcome = shell.focus.findChild(OutcomeDialog)
+                self.assertFalse(outcome.covered.isChecked())
+                outcome.covered.setChecked(True)
+                save(outcome)
+                self.wait_for(lambda: shell.navigation.isEnabled() and shell.focus.history.topLevelItemCount() == 1)
+                self.assertEqual(workspace_coverage(database, first), (1, 2))
+                self.assertEqual(next(row["status"] for row in read_plan(database)[-1] if row["id"] == block["id"]),
+                                 "fulfilled")
+
+                shell.navigation.setCurrentWidget(shell.syllabus)
+                self.wait_for(shell.navigation.isEnabled)
+                topic = shell.syllabus.tree.topLevelItem(0).child(0)
+                topic_key = topic.data(0, Qt.ItemDataRole.UserRole)[0]
+                shell.syllabus.tree.setCurrentItem(topic)
+                shell.syllabus.study_topic.click()
+                self.wait_for(shell.navigation.isEnabled)
+                self.assertIsNone(shell.focus.active)
+                self.assertEqual(shell.focus.subject.currentData(), subject)
+                self.assertEqual(shell.focus.topic.currentData(), topic_key)
+                write(add_topic_task, first, topic_key, local_day().isoformat())
+                shell.navigation.setCurrentWidget(shell.today)
+                self.wait_for(shell.navigation.isEnabled)
+                shell.today.tasks.setCurrentItem(shell.today.tasks.topLevelItem(0))
+                self.assertTrue(shell.today.focus_action.isEnabled())
+                shell.today.focus_action.trigger()
+                self.wait_for(shell.navigation.isEnabled)
+                self.assertEqual(shell.focus.topic.currentData(), topic_key)
+
+                shell.resize(800, 600)
+                self.wait_for(lambda: shell.navigation.compact)
+                self.assertFalse(shell.focus.primary.visibleRegion().isEmpty())
+                shell.navigation.setCurrentWidget(shell.plan)
+                self.wait_for(shell.navigation.isEnabled)
+                self.assertFalse(shell.plan.preview_button.visibleRegion().isEmpty())
             finally:
                 self.wait_for(shell.navigation.isEnabled)
                 shell.close()

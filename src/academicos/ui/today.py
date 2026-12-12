@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (
 
 from ..application.tasks import local_day
 from .panels import actions_menu, button, label, panel, prepare_table
+from .plans import stamp
 
 
 class TaskDialog(QDialog):
@@ -80,6 +81,9 @@ class TodayPage(QWidget):
     add_suggestion = Signal(int)
     rename_workspace = Signal()
     backup_requested = Signal()
+    plan_requested = Signal()
+    focus_requested = Signal(object, object)
+    block_requested = Signal(object)
 
     def __init__(self):
         super().__init__()
@@ -105,7 +109,19 @@ class TodayPage(QWidget):
         toolbar.addStretch()
         toolbar.addWidget(self.options)
         overview.addLayout(toolbar)
+        self.study_tools = QWidget()
+        row = QHBoxLayout(self.study_tools)
+        row.setContentsMargins(0, 3, 0, 0)
+        self.study_caption = label("", "SectionTitle")
+        self.plan_button = button("Study Plan", self.plan_requested.emit)
+        self.focus_button = button("FocusForge", self.open_focus_or_block)
+        row.addWidget(self.study_caption, 1)
+        row.addWidget(self.plan_button)
+        row.addWidget(self.focus_button)
+        overview.addWidget(self.study_tools)
         layout.addWidget(top)
+        self.next_block = None
+        self.study_tools.hide()
 
         self.checklist, tasks = panel("Study checklist")
         self.task_hint = label()
@@ -118,9 +134,11 @@ class TodayPage(QWidget):
         self.tasks.itemActivated.connect(lambda *_: self.open_selected())
         tasks.addWidget(self.tasks)
         self.task_actions, actions = actions_menu(self, (
+            ("Open in FocusForge", self.focus_selected),
             ("Edit task", self.open_selected),
             ("Delete task", self.remove_selected),
         ), "Task actions")
+        self.focus_action = actions[0]
         self.cover_button = button("Complete & mark topic covered", self.complete_and_cover)
         task_controls = QHBoxLayout()
         task_controls.addWidget(self.task_actions)
@@ -152,6 +170,16 @@ class TodayPage(QWidget):
     def primary_action(self):
         self.primary_signal.emit()
 
+    def open_focus_or_block(self):
+        if self.next_block:
+            self.block_requested.emit(self.next_block)
+        else:
+            self.focus_requested.emit(None, None)
+
+    def focus_selected(self):
+        if row := self.selected():
+            self.focus_requested.emit(row["subject"], row["topic"])
+
     def selected(self):
         item = self.tasks.currentItem()
         return item.data(0, Qt.ItemDataRole.UserRole) if item else None
@@ -159,6 +187,7 @@ class TodayPage(QWidget):
     def update_actions(self, *_):
         row = self.selected()
         self.task_actions.setEnabled(bool(row))
+        self.focus_action.setEnabled(bool(row and row["can_cover"]))
         self.cover_button.setVisible(bool(row and row["can_cover"]))
         if row and row["can_cover"]:
             self.cover_button.setText("Mark topic covered" if row["done"] else "Complete & mark topic covered")
@@ -186,7 +215,7 @@ class TodayPage(QWidget):
         if item := self.suggestions.currentItem():
             self.add_suggestion.emit(item.data(0, Qt.ItemDataRole.UserRole))
 
-    def refresh(self, workspace, daily, coverage):
+    def refresh(self, workspace, daily, coverage, block, focus):
         records, active = workspace
         rows, suggestions = daily
         subjects = [subject for subject in records["subject"] if subject.parent == active and not subject.archived]
@@ -210,6 +239,19 @@ class TodayPage(QWidget):
         self.primary_signal = options[1]
         self.checklist.setVisible(active is not None)
         self.suggestion_panel.setVisible(bool(suggestions))
+        self.study_tools.setVisible(bool(subjects))
+        self.next_block = block if focus is None else None
+        if focus:
+            title = focus["topic_title"] or focus["subject_name"]
+            self.study_caption.setText(f"{'Paused' if focus['state'] == 'paused' else 'Focusing'} · {title}")
+            self.focus_button.setText("Open session")
+        elif block:
+            title = block["title"] or block["subject_name"]
+            self.study_caption.setText(f"Next block · {title} · {stamp(block['start_utc'])}")
+            self.focus_button.setText("Start next block")
+        else:
+            self.study_caption.setText("Study tools")
+            self.focus_button.setText("FocusForge")
         selected = self.selected()
         self.tasks.blockSignals(True)
         expanded = {name: item.isExpanded() for name, item in getattr(self, "groups", {}).items()}
