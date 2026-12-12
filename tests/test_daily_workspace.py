@@ -8,7 +8,7 @@ from academicos.application.materials import (
     add_pdfs, material_target, read_materials, read_pdf_folders, remove_pdf_folder, save_pdf_folder,
 )
 from academicos.application.syllabus import (
-    accept_outline, edit_node, read_syllabus, subject_coverages, workspace_coverage,
+    accept_outline, edit_node, read_syllabus, split_topic, subject_coverages, workspace_coverage,
 )
 from academicos.application.tasks import add_topic_task, change_task_state, delete_task, read_tasks, save_task
 from academicos.application.workspace import Record, Workspace, create_workspace, save_record
@@ -61,6 +61,32 @@ class DailyWorkspaceTests(unittest.TestCase):
         self.assertEqual(workspace_coverage(self.database, first), (1, 4))
         self.assertEqual(workspace_coverage(self.database, second), (0, 1))
         self.assertEqual(subject_coverages(self.database, first)[0], (subject, "Math", 3, 1))
+
+    def test_paste_boundaries_and_saved_split_preserve_the_old_task_link(self):
+        from academicos.domain.outline import draft_pasted_syllabus, parse_outline, split_topic_text
+
+        text = "UNIT I: Memory, files and I/O\n1. Scheduling (FCFS, SJF), starvation. Version 2.1; e.g. loopback."
+        self.assertEqual([row.title for row in parse_outline(draft_pasted_syllabus(text))], [
+            "UNIT I: Memory, files and I/O", "Scheduling (FCFS, SJF)", "starvation", "Version 2.1", "e.g. loopback"
+        ])
+        self.assertEqual(split_topic_text("IPv4 vs. IPv6, version 2.1, e.g. loopback."),
+                         ["IPv4 vs. IPv6", "version 2.1", "e.g. loopback"])
+        initialize(self.database)
+        workspace = self.workspace("First")
+        subject, topics = self.subject(workspace, "Math", "Limits\n  Sequences, Series")
+        parent = topics[0][0]
+        day = date(2026, 5, 7)
+        task = self.write(add_topic_task, workspace, parent, day.isoformat())
+        self.write(change_task_state, workspace, task, True, True)
+        self.write(split_topic, subject, parent, ["Sequences", "Series"])
+        self.assertEqual(workspace_coverage(self.database, workspace), (0, 2))
+        self.write(save_task, workspace, task, "Review both", day.isoformat(), subject, parent)
+        self.write(change_task_state, workspace, task, False)
+        rows, suggestions = read_tasks(self.database, workspace, day)
+        self.assertEqual([row["title"] for row in suggestions], ["Sequences", "Series"])
+        self.assertEqual((rows[0]["topic"], rows[0]["can_cover"], rows[0]["done"]), (parent, 0, 0))
+        with self.assertRaises(ValueError):
+            self.write(split_topic, subject, parent, ["Duplicate", "Split"])
 
     def test_pdf_folder_rejects_wrong_subject_and_invalid_batch(self):
         initialize(self.database)

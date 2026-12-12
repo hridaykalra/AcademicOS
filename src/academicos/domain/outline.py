@@ -1,6 +1,7 @@
 """Parse the editable plain-text syllabus outline format."""
 
 from dataclasses import dataclass
+import re
 
 
 @dataclass(frozen=True)
@@ -32,10 +33,38 @@ def parse_outline(text: str) -> tuple[OutlineRow, ...]:
     return tuple(rows)
 
 
+PROTECTED_PERIOD = re.compile(
+    r"(?i)\b(?:[a-z](?:\.[a-z])+|vs|etc|approx|fig|no|dr|mr|mrs|prof)\.|(?<=\d)\.(?=\d)"
+)
+
+
+def split_topic_text(text: str) -> list[str]:
+    """Suggest checklist boundaries while preserving common technical punctuation."""
+    text = re.sub(r"^\s*(?:\d+[.)]\s+|[-*•]\s+)", "", text)
+    protected = {index for match in PROTECTED_PERIOD.finditer(text)
+                 for index in range(match.start(), match.end()) if text[index] == "."}
+    topics = []
+    brackets = []
+    start = 0
+    for index, char in enumerate(text):
+        if char in "([{":
+            brackets.append(char)
+        elif brackets and char == {"(": ")", "[": "]", "{": "}"}[brackets[-1]]:
+            brackets.pop()
+        if not brackets and char in ",;." and index not in protected:
+            if char == "." and index + 1 < len(text) and not text[index + 1].isspace():
+                continue
+            title = text[start:index].strip()
+            if title:
+                topics.append(title)
+            start = index + 1
+    if tail := text[start:].strip():
+        topics.append(tail)
+    return topics
+
+
 def draft_pasted_syllabus(text: str) -> str:
     """Turn unit headings and topic lines into the editor's indentation format."""
-    import re
-
     if len(text) > 1_000_000:
         raise ValueError("Paste no more than one million characters at a time.")
     heading = re.compile(r"^(?:unit|module|chapter)\s*[-–]?\s*(?:\d+|[ivxlcdm]+)\b",re.I)
@@ -52,7 +81,5 @@ def draft_pasted_syllabus(text: str) -> str:
             if not inside_unit:
                 rows.append("Unsorted topics")
                 inside_unit = True
-            for part in line.split(";"):
-                if part.strip():
-                    rows.append("  " + part.strip())
+            rows.extend("  " + topic for topic in split_topic_text(line))
     return "\n".join(rows)

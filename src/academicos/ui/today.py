@@ -17,7 +17,11 @@ class TaskDialog(QDialog):
         self.setWindowTitle("Edit task" if row else "New task")
         self.resize(450, 230)
         self.row = row or {}
-        subjects, self.topics = choices
+        subjects, topics = choices
+        self.topics = list(topics)
+        linked_topic = self.row.get("topic")
+        if linked_topic is not None and all(topic[0] != linked_topic for topic in topics):
+            self.topics.append((linked_topic, self.row["subject"], self.row["topic_name"], "Existing link"))
         form = QFormLayout(self)
         self.title = QLineEdit(self.row.get("title", ""))
         self.day = QDateEdit(QDate.fromString(self.row.get("due_date", local_day().isoformat()), Qt.DateFormat.ISODate))

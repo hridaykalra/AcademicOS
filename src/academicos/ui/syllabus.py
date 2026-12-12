@@ -13,11 +13,11 @@ from PySide6.QtWidgets import (
 )
 
 from ..application.syllabus import (
-    accept_outline, add_child, archive_node, edit_node, move_node, save_note, set_coverage,
+    accept_outline, add_child, archive_node, edit_node, move_node, save_note, set_coverage, split_topic,
 )
 from ..application.revisions import request_review
 from ..application.workspace import archive_record, rename_subject
-from ..domain.outline import draft_pasted_syllabus, parse_outline
+from ..domain.outline import draft_pasted_syllabus, parse_outline, split_topic_text
 
 
 from .panels import ResponsiveSplit, actions_menu, button, label, panel, prepare_table
@@ -194,6 +194,89 @@ class OutlineDialog(QDialog):
         self.save.setEnabled(True)
 
 
+class SyllabusDraft(QTreeWidget):
+    def __init__(self):
+        super().__init__()
+        self.setHeaderLabels(["Unit or topic"])
+        self.setAccessibleName("Editable syllabus preview")
+
+    def row(self, parent, title, index=None):
+        item = QTreeWidgetItem([title])
+        item.setFlags(item.flags() | Qt.ItemFlag.ItemIsEditable)
+        if parent is None:
+            self.addTopLevelItem(item)
+        else:
+            parent.insertChild(parent.childCount() if index is None else index, item)
+            parent.setExpanded(True)
+        return item
+
+    def set_outline(self, text):
+        self.clear()
+        unit = None
+        for raw in text.splitlines():
+            if raw.startswith("  "):
+                self.row(unit, raw.strip())
+            else:
+                unit = self.row(None, raw)
+        self.setCurrentItem(self.topLevelItem(0))
+
+    def outline(self):
+        lines = []
+        for index in range(self.topLevelItemCount()):
+            unit = self.topLevelItem(index)
+            lines.append(unit.text(0).strip())
+            lines.extend("  " + unit.child(i).text(0).strip() for i in range(unit.childCount()))
+        return "\n".join(lines)
+
+    def add_topic(self):
+        item = self.currentItem()
+        if item is None:
+            return
+        unit = item.parent() or item
+        index = unit.indexOfChild(item) + 1 if item.parent() else None
+        new_row = self.row(unit, "", index)
+        self.setCurrentItem(new_row)
+        self.editItem(new_row)
+
+    def merge_previous(self):
+        item = self.currentItem()
+        unit = item.parent() if item else None
+        if unit is not None and (index := unit.indexOfChild(item)) > 0:
+            previous = unit.child(index - 1)
+            previous.setText(0, f"{previous.text(0)}, {item.text(0)}")
+            unit.takeChild(index)
+            self.setCurrentItem(previous)
+
+    def move_topic(self):
+        item = self.currentItem()
+        unit = item.parent() if item else None
+        if unit is None or self.topLevelItemCount() < 2:
+            return
+        targets = [self.topLevelItem(i) for i in range(self.topLevelItemCount())]
+        options = [f"{i + 1}. {target.text(0)}" for i, target in enumerate(targets)]
+        selection, accepted = QInputDialog.getItem(self, "Move topic", "Destination unit", options,
+                                                    targets.index(unit), False)
+        if accepted and (target := targets[options.index(selection)]) is not unit:
+            target.addChild(unit.takeChild(unit.indexOfChild(item)))
+            target.setExpanded(True)
+            self.setCurrentItem(item)
+
+    def remove_row(self):
+        item = self.currentItem()
+        if item is None:
+            return
+        if unit := item.parent():
+            unit.takeChild(unit.indexOfChild(item))
+        else:
+            self.takeTopLevelItem(self.indexOfTopLevelItem(item))
+
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and self.currentItem():
+            self.add_topic()
+        else:
+            super().keyPressEvent(event)
+
+
 class PasteSyllabusDialog(QDialog):
     def __init__(self, parent):
         super().__init__(parent)
@@ -206,13 +289,20 @@ class PasteSyllabusDialog(QDialog):
         self.original.textChanged.connect(self.invalidate_preview)
         layout.addWidget(self.original)
         layout.addWidget(button("Review paste", self.review))
-        self.instructions = label("Edit the preview before saving. Start units at the left edge. "
-                                  "Indent each topic by two spaces. Put each topic on its own line.")
+        self.instructions = label("Double-click a name to edit it. Press Enter to insert a topic.")
         layout.addWidget(self.instructions)
-        self.draft = QPlainTextEdit()
-        self.draft.setAccessibleName("Editable syllabus preview")
+        self.draft = SyllabusDraft()
         self.draft.setEnabled(False)
         layout.addWidget(self.draft)
+        self.row_tools, self.row_actions = actions_menu(self, (
+            ("Add unit", self.add_unit),
+            ("Add topic", self.draft.add_topic),
+            ("Merge with previous", self.draft.merge_previous),
+            ("Move to unit…", self.draft.move_topic),
+            ("Remove row", self.draft.remove_row),
+        ), "Edit preview")
+        self.row_tools.setEnabled(False)
+        layout.addWidget(self.row_tools, 0, Qt.AlignmentFlag.AlignLeft)
         self.error = label()
         layout.addWidget(self.error)
         self.controls = QDialogButtonBox(QDialogButtonBox.StandardButton.Save |
@@ -222,6 +312,11 @@ class PasteSyllabusDialog(QDialog):
         self.controls.accepted.connect(self.save)
         self.controls.rejected.connect(self.reject)
         layout.addWidget(self.controls)
+
+    def add_unit(self):
+        item = self.draft.row(None, "")
+        self.draft.setCurrentItem(item)
+        self.draft.editItem(item)
 
     def invalidate_preview(self):
         self.save_button.setEnabled(False)
@@ -235,15 +330,25 @@ class PasteSyllabusDialog(QDialog):
         except ValueError as error:
             self.error.setText(str(error))
             return
-        self.draft.setPlainText(draft)
+        if self.draft.isEnabled() and self.draft.outline() != self.reviewed_outline:
+            if QMessageBox.question(self, "Replace edited preview?",
+                                    "Reviewing the source again will replace your preview edits."
+                                    ) != QMessageBox.StandardButton.Yes:
+                return
+        self.draft.set_outline(draft)
+        self.reviewed_outline = self.draft.outline()
         self.draft.setEnabled(True)
+        self.row_tools.setEnabled(True)
         self.save_button.setEnabled(True)
         self.error.clear()
         self.draft.setFocus()
 
     def save(self):
         try:
-            parse_outline(self.draft.toPlainText())
+            if any(not item.text(0).strip() for item in self.draft.findItems(
+                    "*", Qt.MatchFlag.MatchWildcard | Qt.MatchFlag.MatchRecursive)):
+                raise ValueError("Name or remove the empty rows before saving.")
+            parse_outline(self.draft.outline())
         except ValueError as error:
             self.error.setText(str(error))
             return
@@ -341,6 +446,7 @@ class SyllabusPage(QWidget):
         self.history = button("View topic &history", self.open_history)
         self.more, self.editing = actions_menu(self, (
             ("Rename entry", self.rename_node),
+            ("Split topic…", self.split_selected_topic),
             ("Add topic", self.add_node),
             ("Move up", lambda: self.move(-1)),
             ("Move down", lambda: self.move(1)),
@@ -444,6 +550,23 @@ class SyllabusPage(QWidget):
                                         text=self.tree.currentItem().text(0))
         if ok:
             self.write_requested.emit(edit_node, (self.subject.currentData(), kind, key, title), None)
+
+    def can_split_topic(self):
+        item = self.tree.currentItem()
+        topic = self.selected()
+        return bool(topic and topic[2] and item.parent().parent() is None)
+
+    def split_selected_topic(self):
+        if not self.can_split_topic():
+            return
+        item = self.tree.currentItem()
+        lines = "\n".join(split_topic_text(item.text(0)))
+        result, accepted = QInputDialog.getMultiLineText(
+            self, "Split topic", "Enter one subtopic per line. Coverage will count the new unchecked rows. "
+            "The original topic keeps its history and task links.", lines)
+        if accepted:
+            titles = [line.strip() for line in result.splitlines() if line.strip()]
+            self.write_requested.emit(split_topic, (self.subject.currentData(), self.node()[1], titles), None)
 
     def add_node(self):
         kind, key = self.node()
@@ -595,9 +718,8 @@ class SyllabusPage(QWidget):
         for action in self.editing:
             action.setEnabled(node is not None)
         item = self.tree.currentItem()
-        if item and topic and item.parent().data(0, Qt.ItemDataRole.UserRole) is not None:
-            self.editing[1].setEnabled(False)
-        self.editing[1].setEnabled(bool(node and node[0] == "unit"))
+        self.editing[2].setEnabled(bool(node and node[0] == "unit"))
+        self.editing[1].setEnabled(self.can_split_topic())
         self.more.setEnabled(node is not None)
         self.history.setEnabled(topic is not None)
         leaf = bool(topic and topic[2])
@@ -668,7 +790,7 @@ class SyllabusPage(QWidget):
                 else:
                     dialog.deleteLater()
             self.write_requested.emit(accept_outline,
-                                      (subject, dialog.draft.toPlainText(), key, dialog.original.toPlainText()),
+                                      (subject, dialog.draft.outline(), key, dialog.original.toPlainText()),
                                       saved)
         dialog.accepted.connect(accepted)
         dialog.rejected.connect(dialog.deleteLater)

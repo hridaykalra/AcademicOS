@@ -180,6 +180,19 @@ def add_child(db, subject, kind, key, title):
                       (unit, parent, title, position)).lastrowid
 
 
+
+def split_topic(db, subject, topic, titles):
+    if len(titles) < 2:
+        raise ValueError("Enter at least two subtopics.")
+    if db.execute("SELECT 1 FROM topic WHERE parent_topic=? AND archived=0", (topic,)).fetchone():
+        raise ValueError("This topic already has subtopics.")
+    children = [add_child(db, subject, "topic", topic, title) for title in titles]
+    db.executemany("""INSERT INTO exam_topic(exam,topic)
+        SELECT exam,? FROM exam_topic WHERE topic=?""", [(child, topic) for child in children])
+    db.execute("DELETE FROM exam_topic WHERE topic=?", (topic,))
+    db.execute("UPDATE plan_block SET status='superseded' WHERE status='scheduled' AND topic=?", (topic,))
+
+
 def archive_node(db, subject, kind, key, command_key):
     row = _node(db, subject, kind, key)
     table = "unit" if kind == "unit" else "topic"

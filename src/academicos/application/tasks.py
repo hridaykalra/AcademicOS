@@ -21,8 +21,12 @@ def save_task(db, workspace, key, title, day, subject=None, topic=None):
         JOIN course c ON c.id=y.course WHERE t.id=? AND t.archived=0 AND c.archived=0""",
         (workspace,)).fetchone():
         raise ValueError("Create or choose a workspace first.")
-    if topic is not None and active_leaf_subject(db, topic) != subject:
-        raise ValueError("Choose a topic from the selected subject.")
+    if topic is not None:
+        retained_link = db.execute("""SELECT 1 FROM daily_task
+            WHERE id=? AND semester=? AND subject=? AND topic=?""",
+            (key, workspace, subject, topic)).fetchone()
+        if not retained_link and active_leaf_subject(db, topic) != subject:
+            raise ValueError("Choose a topic from the selected subject.")
     if subject is not None and not db.execute("""SELECT 1 FROM subject
           WHERE id=? AND semester=? AND archived=0""",(subject,workspace)).fetchone():
         raise ValueError("Choose a subject in this workspace.")
