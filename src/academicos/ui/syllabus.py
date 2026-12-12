@@ -6,11 +6,13 @@ from uuid import uuid4
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QDialogButtonBox, QFileDialog, QHBoxLayout, QLabel,
+    QInputDialog, QMessageBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QHBoxLayout, QLabel,
     QPlainTextEdit, QPushButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
-from ..application.syllabus import accept_outline, set_coverage
+from ..application.syllabus import (
+    accept_outline, add_child, archive_node, edit_node, move_node, save_note, set_coverage,
+)
 from ..domain.outline import parse_outline
 
 
@@ -103,6 +105,7 @@ class SyllabusPage(QWidget):
     subject_changed = Signal(object)
     write_requested = Signal(object, object, object)
     history_requested = Signal(int)
+    note_requested = Signal(int)
 
     def __init__(self):
         super().__init__()
@@ -139,12 +142,68 @@ class SyllabusPage(QWidget):
         actions.addWidget(self.history)
         actions.addStretch()
         layout.addLayout(actions)
+        editing = QHBoxLayout()
+        self.editing = []
+        for label, callback in (
+            ("Rename", self.rename_node), ("Add child", self.add_node),
+            ("Move up", lambda: self.move(-1)), ("Move down", lambda: self.move(1)),
+            ("Archive", self.archive), ("Note", self.open_note),
+        ):
+            button = QPushButton(label)
+            button.clicked.connect(callback)
+            editing.addWidget(button)
+            self.editing.append(button)
+        layout.addLayout(editing)
         self.sync_actions()
+
+    def node(self):
+        item = self.tree.currentItem()
+        return item.data(0, Qt.ItemDataRole.UserRole + 1) if item else None
+
+    def rename_node(self):
+        kind, key = self.node()
+        title, ok = QInputDialog.getText(self, "Rename syllabus entry", "Title",
+                                        text=self.tree.currentItem().text(0))
+        if ok:
+            self.write_requested.emit(edit_node, (self.subject.currentData(), kind, key, title), None)
+
+    def add_node(self):
+        kind, key = self.node()
+        if kind == "topic" and self.selected()[2]:
+            answer = QMessageBox.question(
+                self, "Split topic?",
+                "The new subtopic begins pending. Earlier coverage stays in the parent history.",
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+        title, ok = QInputDialog.getText(self, "Add syllabus child", "Title")
+        if ok:
+            self.write_requested.emit(add_child, (self.subject.currentData(), kind, key, title), None)
+
+    def move(self, direction):
+        kind, key = self.node()
+        self.write_requested.emit(move_node, (self.subject.currentData(), kind, key, direction), None)
+
+    def archive(self):
+        if QMessageBox.question(self, "Archive syllabus entry?",
+                                "This hides the entry and its children from active coverage. "
+                                "Removing the last subtopic returns its parent to pending."
+                                ) == QMessageBox.StandardButton.Yes:
+            kind, key = self.node()
+            self.write_requested.emit(archive_node,
+                                      (self.subject.currentData(), kind, key, uuid4().hex), None)
+
+    def open_note(self):
+        self.note_requested.emit(self.node()[1])
+
+    def show_note(self, topic, body):
+        text, ok = QInputDialog.getMultiLineText(self, "Topic note", "Note", body)
+        if ok:
+            self.write_requested.emit(save_note, (self.subject.currentData(), topic, text), None)
 
     def refresh(self, data):
         subjects, selection, units, topics = data
-        current = self.tree.currentItem()
-        previous = current.data(0, Qt.ItemDataRole.UserRole) if current else None
+        previous = self.node()
         self.subject.blockSignals(True)
         self.subject.clear()
         for key, name, semester in subjects:
@@ -160,19 +219,23 @@ class SyllabusPage(QWidget):
         for key, title in units:
             item = QTreeWidgetItem([title])
             self.tree.addTopLevelItem(item)
+            item.setData(0, Qt.ItemDataRole.UserRole + 1, ("unit", key))
             unit_items[key] = item
         for key, unit, parent, title, coverage in topics:
             leaf = key not in containers
             item = QTreeWidgetItem([title, COVERAGE[coverage] if leaf else ""])
             item.setData(0, Qt.ItemDataRole.UserRole, (key, coverage, leaf))
+            item.setData(0, Qt.ItemDataRole.UserRole + 1, ("topic", key))
             (topic_items[parent] if parent is not None else unit_items[unit]).addChild(item)
             topic_items[key] = item
             if leaf:
                 total += 1
                 covered += coverage == "covered"
         self.tree.expandAll()
-        if previous and previous[0] in topic_items:
-            self.tree.setCurrentItem(topic_items[previous[0]])
+        if previous:
+            items = unit_items if previous[0] == "unit" else topic_items
+            if previous[1] in items:
+                self.tree.setCurrentItem(items[previous[1]])
         if self.subject.currentIndex() < 0:
             self.progress.setText("Add a subject in Workspace to start its syllabus.")
         else:
@@ -186,6 +249,13 @@ class SyllabusPage(QWidget):
 
     def sync_actions(self, *_):
         topic = self.selected()
+        node = self.node()
+        for button in self.editing:
+            button.setEnabled(node is not None)
+        item = self.tree.currentItem()
+        if item and topic and item.parent().data(0, Qt.ItemDataRole.UserRole) is not None:
+            self.editing[1].setEnabled(False)
+        self.editing[-1].setEnabled(topic is not None)
         self.history.setEnabled(topic is not None)
         self.change.setEnabled(bool(topic and topic[2]))
         self.coverage.setEnabled(self.change.isEnabled())

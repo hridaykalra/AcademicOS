@@ -3,7 +3,10 @@ from tempfile import TemporaryDirectory
 import unittest
 from zipfile import ZipFile
 
-from academicos.application.syllabus import accept_outline, read_syllabus, set_coverage, topic_history
+from academicos.application.syllabus import (
+    accept_outline, add_child, archive_node, edit_node, move_node, read_note,
+    read_syllabus, save_note, set_coverage, topic_history,
+)
 from academicos.application.workspace import (
     Record, Workspace, archive_record, save_record, select_semester,
 )
@@ -90,6 +93,26 @@ class WorkspaceTests(unittest.TestCase):
             self.workspace.write(set_coverage, child[0], "covered", "child")
         self.assertEqual(len(topic_history(self.database, child[0])), 1)
         self.assertEqual(read_syllabus(self.database, subject)[3][1][-1], "covered")
+
+    def test_saved_syllabus_edits_preserve_ids_and_split_history(self):
+        self.populate()
+        write = self.workspace.write
+        subject = self.workspace.snapshot()[0]["subject"][0].id
+        write(accept_outline, subject, "Waves\n  Light\n  Sound", "outline-edit")
+        light, sound = read_syllabus(self.database, subject)[3]
+        write(edit_node, subject, "topic", light[0], "Visible light")
+        write(move_node, subject, "topic", sound[0], -1)
+        self.assertEqual([item[0] for item in read_syllabus(self.database, subject)[3]],
+                         [sound[0], light[0]])
+        write(save_note, subject, light[0], "Bring a prism")
+        self.assertEqual(read_note(self.database, light[0]), "Bring a prism")
+        write(set_coverage, light[0], "covered", "old-coverage")
+        child = write(add_child, subject, "topic", light[0], "Refraction")
+        self.assertEqual(read_syllabus(self.database, subject)[3][-1][-1], "pending")
+        write(archive_node, subject, "topic", child, "return-to-leaf")
+        self.assertEqual(read_syllabus(self.database, subject)[3][-1][-1], "pending")
+        self.assertEqual([row[1] for row in topic_history(self.database, light[0])],
+                         ["pending", "covered"])
 
     def test_unexpected_archive_member_never_changes_current_profile(self):
         archive = self.profile / "untrusted.zip"

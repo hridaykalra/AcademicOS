@@ -98,3 +98,84 @@ def topic_history(database, topic):
             WHERE topic = ? AND coverage IS NOT NULL ORDER BY at_utc DESC, id DESC LIMIT 100""",
             (topic,),
         )]
+
+
+def _node(db, subject, kind, key):
+    _verify_subject(db, subject)
+    if kind == "unit":
+        row = db.execute("SELECT * FROM unit WHERE id=? AND subject=? AND archived=0",
+                         (key, subject)).fetchone()
+    else:
+        row = db.execute("""SELECT t.* FROM topic t JOIN unit u ON u.id=t.unit
+            WHERE t.id=? AND u.subject=? AND t.archived=0 AND u.archived=0""",
+            (key, subject)).fetchone()
+    if row is None:
+        raise ValueError("The selected syllabus entry is no longer available.")
+    return row
+
+
+def edit_node(db, subject, kind, key, title):
+    _node(db, subject, kind, key)
+    title = title.strip()
+    if not 1 <= len(title) <= 500:
+        raise ValueError("Enter a title of 1 to 500 characters.")
+    table = "unit" if kind == "unit" else "topic"
+    db.execute(f"UPDATE {table} SET title=? WHERE id=?", (title, key))
+
+
+def move_node(db, subject, kind, key, direction):
+    row = _node(db, subject, kind, key)
+    if direction not in (-1, 1):
+        raise ValueError("Choose an adjacent position.")
+    if kind == "unit":
+        table, where, params = "unit", "subject=?", (subject,)
+    else:
+        table, where, params = "topic", "unit=? AND parent_topic IS ?", (
+            row["unit"], row["parent_topic"],
+        )
+    siblings = [item[0] for item in db.execute(
+        f"SELECT id FROM {table} WHERE {where} AND archived=0 ORDER BY position,id", params
+    )]
+    index = siblings.index(key)
+    target = index + direction
+    if 0 <= target < len(siblings):
+        siblings[index], siblings[target] = siblings[target], siblings[index]
+        db.executemany(f"UPDATE {table} SET position=? WHERE id=?", enumerate(siblings))
+
+
+def add_child(db, subject, kind, key, title):
+    row = _node(db, subject, kind, key)
+    title = title.strip()
+    if not 1 <= len(title) <= 500:
+        raise ValueError("Enter a title of 1 to 500 characters.")
+    if kind == "topic" and row["parent_topic"] is not None:
+        raise ValueError("A subtopic cannot contain another level.")
+    unit, parent = (key, None) if kind == "unit" else (row["unit"], key)
+    position = db.execute("""SELECT coalesce(max(position), -1)+1 FROM topic
+        WHERE unit=? AND parent_topic IS ?""", (unit, parent)).fetchone()[0]
+    return db.execute("INSERT INTO topic(unit,parent_topic,title,position) VALUES (?,?,?,?)",
+                      (unit, parent, title, position)).lastrowid
+
+
+def archive_node(db, subject, kind, key, command_key):
+    row = _node(db, subject, kind, key)
+    table = "unit" if kind == "unit" else "topic"
+    db.execute(f"UPDATE {table} SET archived=1 WHERE id=?", (key,))
+    if kind == "topic" and row["parent_topic"] is not None:
+        parent = row["parent_topic"]
+        if not db.execute("SELECT 1 FROM topic WHERE parent_topic=? AND archived=0",
+                          (parent,)).fetchone():
+            set_coverage(db, parent, "pending", command_key)
+
+
+def save_note(db, subject, topic, body):
+    _node(db, subject, "topic", topic)
+    db.execute("""INSERT INTO note(subject,topic,body,updated_utc) VALUES (?,?,?,?)
+        ON CONFLICT(topic) DO UPDATE SET body=excluded.body, updated_utc=excluded.updated_utc""",
+        (subject, topic, body, int(time())))
+
+
+def read_note(database, topic):
+    with closing(connect(database)) as db:
+        row = db.execute("SELECT body FROM note WHERE topic=?", (topic,)).fetchone()
+        return row[0] if row else ""

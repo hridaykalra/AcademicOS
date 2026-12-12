@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
-from ..application.syllabus import read_syllabus, topic_history
+from ..application.syllabus import read_note, read_syllabus, topic_history
 from ..application.workspace import Workspace
 from ..storage.backup import activate_restore, export_profile, stage_restore
 from .syllabus import SyllabusPage
@@ -58,6 +58,7 @@ class Shell(QMainWindow):
         self.syllabus.subject_changed.connect(self.load_syllabus)
         self.syllabus.write_requested.connect(self.write)
         self.syllabus.history_requested.connect(self.load_history)
+        self.syllabus.note_requested.connect(self.load_note)
         self.tabs.addTab(self.syllabus, "Subjects")
         self.tabs.currentChanged.connect(self.page_changed)
 
@@ -85,6 +86,14 @@ class Shell(QMainWindow):
             else:
                 self.syllabus.refresh(data)
         self.submit(lambda: read_syllabus(self.workspace.database, subject), loaded)
+
+    def load_note(self, topic):
+        def loaded(body, error):
+            if error:
+                self.statusBar().showMessage(error)
+            else:
+                self.syllabus.show_note(topic, body)
+        self.submit(lambda: read_note(self.workspace.database, topic), loaded)
 
     def load_history(self, topic):
         def loaded(data, error):
