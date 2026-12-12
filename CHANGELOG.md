@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.0 development build
+
+- Create a workspace year in one step and add subjects directly to it.
+- Replace sidebar page search with Add for workspaces, subjects, syllabus units, PDFs, and to-dos.
+- Paste a syllabus unit without manual indentation, and see coverage on Today.
+- Browse subject folders and add several PDFs at once.
+- Set study hours once, build a plan, or start FocusForge directly. Less-used tools are under More tools.
+
 ## 0.3.1 development build
 
 - Make subject coverage visible and put topic actions beside the selected syllabus entry.

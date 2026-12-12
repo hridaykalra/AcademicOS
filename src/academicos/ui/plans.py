@@ -8,15 +8,16 @@ from uuid import uuid4
 from PySide6.QtCore import QDate, QDateTime, Qt, QTime, Signal
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDateEdit, QDateTimeEdit, QDialog, QDialogButtonBox,
-    QFormLayout, QGridLayout, QInputDialog, QLabel, QLineEdit, QListWidget,
+    QFormLayout, QGridLayout, QLabel, QLineEdit, QListWidget,
     QListWidgetItem, QMessageBox, QPushButton, QTabWidget, QTimeEdit, QTreeWidget,
     QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
 from ..application.plans import (
-    apply_preview, archive_exam, edit_block, remove_availability, save_availability, save_exam,
+    apply_preview, archive_exam, edit_block, remove_availability, save_availability, save_exam, save_study_window,
 )
 from ..application.revisions import calendar_zone
+from .panels import button, label, panel
 
 
 def stamp(seconds, zone=None):
@@ -148,14 +149,17 @@ class PlanPage(QWidget):
         self.semester = None
         self.preview = self.key = None
         layout = QVBoxLayout(self)
-        self.message = QLabel()
-        self.message.setWordWrap(True)
-        layout.addWidget(self.message)
+        intro,intro_layout=panel()
+        self.message=label("Set study hours to build your first plan.","SectionTitle")
+        intro_layout.addWidget(self.message)
+        self.quick_hours=button("Set study hours",self.open_study_window,primary=True)
+        intro_layout.addWidget(self.quick_hours,0,Qt.AlignmentFlag.AlignLeft)
+        layout.addWidget(intro)
         self.tabs = QTabWidget()
         layout.addWidget(self.tabs)
         self.agenda, self.agenda_buttons = self.make_tab("Agenda",
             ("Study block", "Start", "Minutes", "Status and reason"), (
-                ("Generate &preview", self.generate), ("&Apply preview", self.apply),
+                ("Build &plan", self.generate), ("&Save plan", self.apply),
                 ("&Start block", self.start_block), ("Pin / unpin", lambda: self.change_block("pin")),
                 ("Move", lambda: self.change_block("move")), ("Skip", lambda: self.change_block("skip")),
                 ("Earlier blocks", self.more_history), ("Cancel preview", self.cancel_preview),
@@ -224,8 +228,9 @@ class PlanPage(QWidget):
         for widget in (self.agenda, self.exams, self.hours):
             widget.clear()
         self.tabs.setEnabled(self.semester is not None)
-        self.message.setText("Generate a preview after entering exams and study hours." if self.semester
-                             else "Choose an active teaching period in Workspace.")
+        self.has_hours=any(row["kind"] in ("weekly","add_free") for row in rules)
+        self.quick_hours.setVisible(self.semester is not None and not self.has_hours)
+        self.show_hint()
         self.agenda_buttons[1].setEnabled(False)
         self.exam_buttons[0].setEnabled(bool(self.subjects))
         for row in exams:
@@ -280,7 +285,7 @@ class PlanPage(QWidget):
     def cancel_preview(self):
         self.preview = None
         self.agenda_buttons[1].setEnabled(False)
-        self.message.setText("Generate a preview after entering exams and study hours.")
+        self.show_hint()
         self.render_agenda()
 
     def dialog(self, dialog, command):
@@ -312,11 +317,55 @@ class PlanPage(QWidget):
         if row:
             self.write_requested.emit(remove_availability, (row["id"], row["kind"]), None)
 
+    def show_hint(self):
+        self.message.setText(
+            "Create or choose a workspace to start planning." if self.semester is None else
+            "Set study hours to build your first plan." if not self.has_hours else
+            "Build a plan from your syllabus. Add exam dates to prioritize nearby deadlines."
+        )
+
+    def open_study_window(self):
+        dialog=QDialog(self)
+        dialog.setWindowTitle("Set study hours")
+        form=QFormLayout(dialog)
+        start=QTimeEdit(QTime(17,0))
+        end=QTimeEdit(QTime(19,0))
+        daily=QCheckBox("Include weekends")
+        form.addRow("From",start)
+        form.addRow("Through",end)
+        form.addRow(daily)
+        help_text=label("This time repeats Monday to Friday. You can change individual days in Study hours.")
+        daily.toggled.connect(lambda enabled:help_text.setText(
+            "This time repeats every day. You can change individual days in Study hours." if enabled else
+            "This time repeats Monday to Friday. You can change individual days in Study hours."
+        ))
+        form.addRow(help_text)
+        error=label()
+        form.addRow(error)
+        controls=QDialogButtonBox(QDialogButtonBox.StandardButton.Save|QDialogButtonBox.StandardButton.Cancel)
+        form.addRow(controls)
+        controls.accepted.connect(dialog.accept)
+        controls.rejected.connect(dialog.reject)
+        def accepted():
+            a,b=start.time(),end.time()
+            def saved(_,problem):
+                if problem:
+                    error.setText(problem)
+                    dialog.open()
+                else:
+                    dialog.deleteLater()
+            self.write_requested.emit(save_study_window,(
+                self.semester,a.hour()*60+a.minute(),b.hour()*60+b.minute(),daily.isChecked()
+            ),saved)
+        dialog.accepted.connect(accepted)
+        dialog.rejected.connect(dialog.deleteLater)
+        dialog.open()
+
     def generate(self):
-        minutes, ok = QInputDialog.getInt(self, "Study plan preview", "Preferred block length",
-                                          25, 10, 90, 5)
-        if ok:
-            self.preview_requested.emit(self.semester, minutes)
+        if not self.has_hours:
+            self.open_study_window()
+        else:
+            self.preview_requested.emit(self.semester,25)
 
     def show_preview(self, result):
         self.preview = result

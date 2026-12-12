@@ -5,7 +5,7 @@ from pathlib import Path
 from time import time
 from urllib.parse import urlsplit
 
-from .syllabus import ACTIVE_SUBJECTS, _verify_subject
+from .syllabus import _verify_subject, workspace_subjects
 from ..storage.blobs import blob_path, copy_blob
 from ..storage.database import connect
 
@@ -112,11 +112,10 @@ def material_target(profile, row):
     return path
 
 
-def read_materials(database, subject=None, search="", *, include_coursework=False):
+def read_materials(database, subject=None, search="", *, include_coursework=False,
+                   active_only=False):
     with closing(connect(database)) as db:
-        subjects = [tuple(r) for r in db.execute(
-            "SELECT s.id,s.name,t.name " + ACTIVE_SUBJECTS + " ORDER BY t.name,s.name,s.id"
-        )]
+        subjects = workspace_subjects(db, active_only)
         keys = {r[0] for r in subjects}
         if subject not in keys:
             subject = subjects[0][0] if subjects else None
@@ -140,3 +139,17 @@ def read_materials(database, subject=None, search="", *, include_coursework=Fals
                 WHERE subject=? AND archived=0 ORDER BY title,id""",(subject,))]
             return subjects,subject,topics,filtered,tasks
         return subjects,subject,topics,filtered
+
+
+def add_pdfs(db, profile, subject, filenames):
+    paths = [Path(name).expanduser().resolve(strict=True) for name in filenames]
+    for path in paths:
+        if path.suffix.casefold() != ".pdf" or not path.is_file():
+            raise ValueError("Choose PDF files.")
+        with path.open("rb") as file:
+            if not file.read(8).startswith(b"%PDF-"):
+                raise ValueError(f"{path.name} is not a readable PDF.")
+    return [
+        save_material(db, profile, None, subject, None, path.stem, "managed", str(path), "")
+        for path in paths
+    ]

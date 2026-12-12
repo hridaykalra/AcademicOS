@@ -2,14 +2,15 @@
 
 from pathlib import Path
 
-from PySide6.QtCore import QMimeDatabase, Qt, QUrl, Signal
+from PySide6.QtCore import QMimeDatabase, QSize, Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout, QLabel,
-    QLineEdit, QMessageBox, QPushButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
+    QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPushButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
-from ..application.materials import material_target, remove_material, save_material
+from ..application.materials import add_pdfs, material_target, remove_material, save_material
+from .navigation import nav_icon
 from .panels import ResponsiveSplit, actions_menu, button, label, panel, prepare_table
 
 SOURCE_LABELS = {"managed":"Managed copy","path":"File reference","web":"Web link"}
@@ -96,7 +97,30 @@ class MaterialsPage(QWidget):
         self.coursework = []
         self.rows = []
         self.task = None
+        self.folder_mode = True
         layout = QVBoxLayout(self)
+        self.folders_panel, folders_layout = panel("Subject folders")
+        folders_layout.addWidget(label("Open a subject folder to add and view its PDFs."))
+        self.folders=QListWidget()
+        self.folders.setAccessibleName("Subject PDF folders")
+        self.folders.setObjectName("FolderGrid")
+        self.folders.setViewMode(QListWidget.ViewMode.IconMode)
+        self.folders.setMovement(QListWidget.Movement.Static)
+        self.folders.setResizeMode(QListWidget.ResizeMode.Adjust)
+        self.folders.setGridSize(QSize(154,76))
+        self.folders.setIconSize(QSize(28,28))
+        self.folders.itemActivated.connect(self.activate_folder)
+        folders_layout.addWidget(self.folders,1)
+        self.open_folder_button=button("Open selected folder",self.open_selected_folder,primary=True)
+        self.folders.currentItemChanged.connect(
+            lambda current,_:self.open_folder_button.setEnabled(current is not None))
+        self.open_folder_button.setEnabled(False)
+        folders_layout.addWidget(self.open_folder_button,0,Qt.AlignmentFlag.AlignLeft)
+        layout.addWidget(self.folders_panel,1)
+        self.contents=QWidget()
+        files_layout=QVBoxLayout(self.contents)
+        files_layout.setContentsMargins(0,0,0,0)
+        layout.addWidget(self.contents,1)
         toolbar = QHBoxLayout()
         self.subject = QComboBox()
         self.subject.setAccessibleName("Materials subject")
@@ -106,11 +130,14 @@ class MaterialsPage(QWidget):
         self.search.setPlaceholderText("Search titles, topics or tags")
         self.search.setClearButtonEnabled(True)
         self.search.textChanged.connect(self.render_rows)
-        self.add_button = button("&Add material",lambda:self.edit(None),primary=True)
+        self.add_button = button("Other material",lambda:self.edit(None))
+        self.pdf_button = button("&Add PDFs",self.choose_pdfs,primary=True)
+        toolbar.addWidget(button("All folders",self.show_folders))
         toolbar.addWidget(self.subject,1)
         toolbar.addWidget(self.search,2)
+        toolbar.addWidget(self.pdf_button)
         toolbar.addWidget(self.add_button)
-        layout.addLayout(toolbar)
+        files_layout.addLayout(toolbar)
 
         context = QHBoxLayout()
         self.hint = label("Choose a subject to view its materials.")
@@ -118,7 +145,7 @@ class MaterialsPage(QWidget):
         self.clear_task.hide()
         context.addWidget(self.hint,1)
         context.addWidget(self.clear_task)
-        layout.addLayout(context)
+        files_layout.addLayout(context)
 
         library, library_layout = panel("Library")
         self.tree = prepare_table(QTreeWidget(),["Title","Source","Linked to","Tags"],[110,150,100])
@@ -136,8 +163,42 @@ class MaterialsPage(QWidget):
         for widget in (self.title,self.details,self.open_button,self.relink,self.more):
             info_layout.addWidget(widget)
         info_layout.addStretch()
-        layout.addWidget(ResponsiveSplit(library,info),1)
+        files_layout.addWidget(ResponsiveSplit(library,info),1)
         self.enable_actions()
+
+    def show_folders(self):
+        self.folder_mode=True
+        self.task=None
+        self.contents.hide()
+        self.folders_panel.show()
+
+    def show_files(self):
+        self.folder_mode=False
+        self.folders_panel.hide()
+        self.contents.show()
+
+    def activate_folder(self,item):
+        self.show_files()
+        self.task=None
+        subject=item.data(Qt.ItemDataRole.UserRole)
+        self.subject.blockSignals(True)
+        self.subject.setCurrentIndex(self.subject.findData(subject))
+        self.subject.blockSignals(False)
+        self.search.clear()
+        self.load()
+
+    def open_selected_folder(self):
+        item=self.folders.currentItem()
+        if item:
+            self.activate_folder(item)
+
+    def choose_pdfs(self):
+        subject=self.subject.currentData()
+        if subject is None:
+            return
+        files,_=QFileDialog.getOpenFileNames(self,"Add PDFs to this subject","","PDF files (*.pdf)")
+        if files:
+            self.write_requested.emit(add_pdfs,(self.profile,subject,files),None)
 
     def selected(self):
         item = self.tree.currentItem()
@@ -146,6 +207,7 @@ class MaterialsPage(QWidget):
     def enable_actions(self,*_):
         row = self.selected()
         self.add_button.setEnabled(self.subject.currentData() is not None)
+        self.pdf_button.setEnabled(self.subject.currentData() is not None)
         for control in (self.open_button,self.relink,self.more):
             control.setEnabled(row is not None)
         self.title.setText(row["title"] if row else "Select a material")
@@ -179,6 +241,13 @@ class MaterialsPage(QWidget):
             self.subject.addItem(f"{name} · {semester}",key)
         self.subject.setCurrentIndex(self.subject.findData(subject))
         self.subject.blockSignals(False)
+        self.folders.clear()
+        for key,name,_ in subjects:
+            item=QListWidgetItem(nav_icon("workspace","#82b4a4",28),name)
+            item.setData(Qt.ItemDataRole.UserRole,key)
+            self.folders.addItem(item)
+        self.folders_panel.setVisible(self.folder_mode)
+        self.contents.setVisible(not self.folder_mode)
         if self.task not in {key for key,_ in self.coursework}:
             self.task = None
         self.render_rows()

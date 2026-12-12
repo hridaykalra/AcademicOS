@@ -9,7 +9,7 @@ from uuid import uuid4
 from PySide6.QtCore import QProcess, QTimer, Qt, Signal
 from PySide6.QtWidgets import (
     QInputDialog, QMessageBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QHBoxLayout, QLabel,
-    QPlainTextEdit, QProgressBar, QPushButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
+    QLineEdit, QPlainTextEdit, QProgressBar, QPushButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
 from ..application.syllabus import (
@@ -193,6 +193,39 @@ class OutlineDialog(QDialog):
         self.save.setEnabled(True)
 
 
+class PasteUnitDialog(QDialog):
+    def __init__(self,parent):
+        super().__init__(parent)
+        self.setWindowTitle("Paste a syllabus unit")
+        self.resize(560,400)
+        layout=QVBoxLayout(self)
+        layout.addWidget(label("Unit title", "SectionTitle"))
+        self.title=QLineEdit()
+        self.title.setAccessibleName("Unit title")
+        self.title.setPlaceholderText("For example, Unit 1 — Wave optics")
+        layout.addWidget(self.title)
+        layout.addWidget(label("Topics", "SectionTitle"))
+        layout.addWidget(label("Paste one topic per line. Semicolons can also separate topics."))
+        self.topics=QPlainTextEdit()
+        self.topics.setAccessibleName("Syllabus topics")
+        layout.addWidget(self.topics,1)
+        self.error=label()
+        layout.addWidget(self.error)
+        buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Save|QDialogButtonBox.StandardButton.Cancel)
+        buttons.button(QDialogButtonBox.StandardButton.Save).setText("Add unit")
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def outline(self):
+        name=self.title.text().strip()
+        topics=[line.strip() for line in self.topics.toPlainText().replace(";","\n").splitlines()
+                if line.strip()]
+        if not name or not topics:
+            raise ValueError("Enter the unit title and paste at least one topic.")
+        return "\n".join([name,*("  "+topic for topic in topics)])
+
+
 class SyllabusPage(QWidget):
     subject_changed = Signal(object)
     write_requested = Signal(object, object, object)
@@ -209,7 +242,9 @@ class SyllabusPage(QWidget):
             lambda _: self.subject_changed.emit(self.subject.currentData())
         )
         controls.addWidget(self.subject, 1)
-        self.import_button = button("Add or &import outline", self.open_import, primary=True)
+        self.paste_button = button("&Paste syllabus unit", self.open_paste, primary=True)
+        self.import_button = button("Import outline", self.open_import)
+        controls.addWidget(self.paste_button)
         controls.addWidget(self.import_button)
         layout.addLayout(controls)
 
@@ -313,6 +348,7 @@ class SyllabusPage(QWidget):
         self.subject.setCurrentIndex(self.subject.findData(selection))
         self.subject.blockSignals(False)
         self.import_button.setEnabled(self.subject.currentIndex() >= 0)
+        self.paste_button.setEnabled(self.subject.currentIndex() >= 0)
         self.tree.clear()
         unit_items = {}
         topic_items = {}
@@ -408,6 +444,30 @@ class SyllabusPage(QWidget):
         button.rejected.connect(dialog.reject)
         layout.addWidget(button)
         dialog.finished.connect(dialog.deleteLater)
+        dialog.open()
+
+    def open_paste(self):
+        subject=self.subject.currentData()
+        if subject is None:
+            return
+        dialog=PasteUnitDialog(self)
+        key=uuid4().hex
+        def accepted():
+            try:
+                draft=dialog.outline()
+            except ValueError as error:
+                dialog.error.setText(str(error))
+                dialog.open()
+                return
+            def saved(_,error):
+                if error:
+                    dialog.error.setText(error)
+                    dialog.open()
+                else:
+                    dialog.deleteLater()
+            self.write_requested.emit(accept_outline,(subject,draft,key),saved)
+        dialog.accepted.connect(accepted)
+        dialog.rejected.connect(dialog.deleteLater)
         dialog.open()
 
     def open_import(self):

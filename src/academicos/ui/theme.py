@@ -58,6 +58,11 @@ def apply_theme(app):
         QLabel#HeroDetail {{ color: {hero_ink}; }}
         QFrame#Panel {{ background: {panel}; border: 1px solid {border}; border-radius: 9px; }}
         QScrollArea#PageScroll {{ border: none; }}
+        QListWidget#FolderGrid {{ background: {panel}; border: none; }}
+        QListWidget#FolderGrid::item {{ background: {control}; border: 1px solid {border};
+            border-radius: 7px; margin: 4px; padding: 6px; }}
+        QListWidget#FolderGrid::item:selected {{ background: {selection}; color: {ink};
+            border-color: {accent}; }}
         QListWidget#NavigationList {{ background: {sidebar}; border: none; outline: none; }}
         QListWidget#NavigationList::item {{ color: {mute}; padding-left: 7px;
             margin: 1px 0; border: 1px solid transparent; border-radius: 6px; }}
@@ -71,6 +76,10 @@ def apply_theme(app):
         QPushButton:hover:enabled {{ background: {selection}; border-color: {mute}; }}
         QPushButton:focus {{ border-color: {accent}; }}
         QPushButton:disabled {{ color: {mute}; background: {base}; }}
+        QPushButton#SidebarAdd {{ background: {accent}; color: {on_accent}; border: 1px solid {accent};
+            padding: 6px 5px; font-weight: 700; }}
+        QPushButton#SidebarAdd:hover {{ background: {selection}; color: {ink}; }}
+        QPushButton#SidebarAdd:disabled {{ background: {control}; color: {mute}; border-color: {border}; }}
         QPushButton#Primary {{ background: {accent}; color: {on_accent};
             border: 1px solid {accent}; padding: 9px 16px; font-weight: 700; }}
         QPushButton#Primary:hover:enabled {{ background: {selection}; color: {ink}; }}
@@ -78,7 +87,6 @@ def apply_theme(app):
         QPushButton#Primary:focus {{ border: 2px solid {ink}; padding: 8px 15px; }}
         QPushButton#Subtle {{ background: transparent; border-color: transparent; color: {accent}; }}
         QPushButton#Subtle:focus {{ border-color: {accent}; }}
-        QPushButton#QuickOpen {{ text-align: left; color: {mute}; }}
         QLineEdit, QComboBox, QDateEdit, QTimeEdit, QDateTimeEdit, QSpinBox, QPlainTextEdit {{
             background: {panel}; border: 1px solid {border}; border-radius: 5px; padding: 4px 7px; }}
         QLineEdit:focus, QComboBox:focus, QPlainTextEdit:focus {{ border-color: {accent}; }}

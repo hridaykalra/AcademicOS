@@ -138,3 +138,23 @@ def select_semester(db, semester_id):
     db.execute("""INSERT INTO setting (key, value_json) VALUES ('active_semester', ?)
         ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json""",
         (json.dumps(semester_id),))
+
+
+def create_workspace(db, title, first, last):
+    """Create one academic year and its default study period, then select it."""
+    title = title.strip()
+    if not title:
+        raise ValueError("Name this workspace, for example Year 2.")
+    if db.execute("""SELECT 1 FROM semester t JOIN academic_year y ON y.id=t.academic_year
+        JOIN course c ON y.course=c.id WHERE t.name=? COLLATE NOCASE
+        AND t.archived=0 AND c.archived=0""", (title,)).fetchone():
+        raise ValueError("You already have a workspace with that name.")
+    home = db.execute("""SELECT id FROM course WHERE name='My studies' AND archived=0
+                          ORDER BY id LIMIT 1""").fetchone()
+    course = home[0] if home else save_record(db, "course", Record(0, "My studies", None, False))
+    if db.execute("SELECT 1 FROM academic_year WHERE course=? AND label=?", (course,title)).fetchone():
+        raise ValueError("That year name already exists. Choose another name.")
+    year = save_record(db,"academic_year",Record(0,title,course,False,first,last))
+    period = save_record(db,"semester",Record(0,title,year,False,first,last))
+    select_semester(db,period)
+    return period

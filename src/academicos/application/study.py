@@ -6,7 +6,7 @@ import json
 from time import monotonic, time
 
 from .revisions import calendar_zone, rebuild_topic
-from .syllabus import ACTIVE_SUBJECTS, _verify_subject, set_coverage
+from .syllabus import _verify_subject, set_coverage, workspace_subjects
 from ..storage.database import connect
 
 
@@ -148,11 +148,9 @@ def finish(db, session, before, now, recall, confidence, difficulty, accomplishm
     return session
 
 
-def read_study(database):
+def read_study(database, *, active_only=False):
     with closing(connect(database)) as db:
-        subjects = [tuple(r) for r in db.execute(
-            "SELECT s.id,s.name,t.name " + ACTIVE_SUBJECTS + " ORDER BY t.name,s.name,s.id"
-        )]
+        subjects = workspace_subjects(db, active_only)
         leaves = [tuple(r) for r in db.execute("""SELECT u.subject,t.id,t.title FROM topic t
             JOIN unit u ON u.id=t.unit WHERE u.archived=0 AND t.archived=0
             AND NOT EXISTS (SELECT 1 FROM topic p WHERE p.id=t.parent_topic AND p.archived=1)
@@ -164,8 +162,10 @@ def read_study(database):
                 AS focused
             FROM study_session s JOIN subject ON subject.id=s.subject
             LEFT JOIN topic t ON t.id=s.topic LEFT JOIN outcome o ON o.study_session=s.id
-            WHERE s.state <> 'discarded'
-            ORDER BY s.state IN ('paused','running') DESC, s.start_utc DESC,s.id DESC LIMIT 51""")]
+            WHERE s.state <> 'discarded' AND (?=0 OR s.state IN ('paused','running')
+                OR subject.semester=(SELECT json_extract(value_json,'$') FROM setting
+                                     WHERE key='active_semester'))
+            ORDER BY s.state IN ('paused','running') DESC, s.start_utc DESC,s.id DESC LIMIT 51""", (active_only,))]
         return subjects, leaves, sessions
 
 

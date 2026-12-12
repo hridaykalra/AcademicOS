@@ -1,9 +1,9 @@
 """Left-hand navigation for the AcademicOS workspace."""
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QIcon, QKeySequence, QPainter, QPen, QPixmap, QShortcut
+from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
+    QComboBox, QFrame, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMenu,
     QPushButton, QScrollArea, QStackedWidget, QVBoxLayout, QWidget,
 )
 
@@ -22,7 +22,7 @@ LINES = {
     "materials": (((6,5),(3,8),(10,16),(17,9),(11,3),(6,8),(9,11),(13,7)),),
     "reports": (((4,4),(4,16),(17,16)),((7,13),(7,9)),((11,13),(11,5)),((15,13),(15,7))),
     "data": (((4,10),(4,16),(16,16),(16,10)),((6,10),(10,14),(14,10)),((10,3),(10,13))),
-    "search": (((12,12),(17,17)),),
+    "add": (((5,10),(15,10)),((10,5),(10,15))),
 }
 
 
@@ -39,8 +39,6 @@ def nav_icon(key, color, size=20):
         painter.drawEllipse(QRectF(3,3,14,14))
     elif key=="timetable":
         painter.drawRoundedRect(QRectF(3,5,14,12),2,2)
-    elif key=="search":
-        painter.drawEllipse(QRectF(3.5,3.5,10.5,10.5))
     for line in LINES.get(key,()):
         for start,end in zip(line,line[1:]):
             painter.drawLine(QPointF(*start),QPointF(*end))
@@ -57,6 +55,8 @@ class Navigation(QWidget):
         self.setAccessibleName("AcademicOS navigation")
         self.entries=[]
         self.sections=[]
+        self.extra_items=[]
+        self.extras=False
         self.by_widget={}
         self.compact=False
         self.group=None
@@ -83,13 +83,15 @@ class Navigation(QWidget):
         brand.addWidget(self.brand,1)
         rail.addLayout(brand)
 
-        self.search=QPushButton("  Find a page")
-        self.search.setObjectName("QuickOpen")
-        self.search.setAccessibleName("Find a page")
-        self.search.setIcon(nav_icon("search","#7b9995"))
-        self.search.setToolTip("Find a page (Ctrl+K)")
-        self.search.clicked.connect(self.find_page)
-        rail.addWidget(self.search)
+        self.add_control=QPushButton("Add")
+        self.add_control.setObjectName("SidebarAdd")
+        self.add_control.setAccessibleName("Add to AcademicOS")
+        self.add_control.setIcon(nav_icon("add","#245748"))
+        self.add_control.setIconSize(QSize(16,16))
+        self.add_control.setToolTip("Create a workspace, subject, syllabus, PDFs or a to-do")
+        self.add_menu=QMenu(self.add_control)
+        self.add_control.setMenu(self.add_menu)
+        rail.addWidget(self.add_control)
 
         self.list=QListWidget()
         self.list.setObjectName("NavigationList")
@@ -99,8 +101,15 @@ class Navigation(QWidget):
         self.list.setVerticalScrollMode(QListWidget.ScrollMode.ScrollPerPixel)
         self.list.currentItemChanged.connect(self._navigate)
         rail.addWidget(self.list,1)
+        self.more=QPushButton("More tools")
+        self.more.setObjectName("Subtle")
+        self.more.setCheckable(True)
+        self.more.setToolTip("Show or hide optional tools")
+        self.more.setAccessibleName("More tools")
+        self.more.toggled.connect(self.toggle_extras)
+        rail.addWidget(self.more)
 
-        self.period_label=QLabel("Active teaching period")
+        self.period_label=QLabel("Active workspace")
         self.period_label.setObjectName("SidebarLabel")
         rail.addWidget(self.period_label)
         self.period=QComboBox()
@@ -111,10 +120,9 @@ class Navigation(QWidget):
         outer.addWidget(self.sidebar)
         outer.addWidget(self.stack,1)
         self.stack.currentChanged.connect(self.currentChanged)
-        self.shortcut=QShortcut(QKeySequence("Ctrl+K"),self)
-        self.shortcut.activated.connect(self.find_page)
 
-    def add_page(self,widget,title,key,group,description="",keywords=""):
+
+    def add_page(self,widget,title,key,group,description="",*,extra=False):
         if group!=self.group:
             heading=QListWidgetItem(group.upper())
             heading.setFlags(Qt.ItemFlag.NoItemFlags)
@@ -122,13 +130,19 @@ class Navigation(QWidget):
             heading.setData(Qt.ItemDataRole.ForegroundRole,self.palette().placeholderText().color())
             self.list.addItem(heading)
             self.sections.append(heading)
+            if extra:
+                self.extra_items.append(heading)
+                heading.setHidden(not self.extras)
             self.group=group
         item=QListWidgetItem(nav_icon(key,"#799a93"),title)
         item.setData(Qt.ItemDataRole.UserRole,len(self.entries))
         item.setToolTip(title)
         item.setSizeHint(QSize(20,34))
         self.list.addItem(item)
-        self.entries.append((widget,item,title,keywords))
+        self.entries.append((widget,item,title))
+        if extra:
+            self.extra_items.append(item)
+            item.setHidden(not self.extras)
         self.by_widget[widget]=item
 
         canvas=QWidget()
@@ -168,7 +182,7 @@ class Navigation(QWidget):
         self.period.blockSignals(True)
         self.period.clear()
         if not periods or active is None:
-            self.period.addItem("Choose a period",None)
+            self.period.addItem("Choose a workspace",None)
         for name,key in periods:
             self.period.addItem(name,key)
         index=self.period.findData(active)
@@ -191,7 +205,10 @@ class Navigation(QWidget):
             self.list.setCurrentItem(self.entries[index][1])
 
     def setCurrentWidget(self,widget):
-        self.list.setCurrentItem(self.by_widget[widget])
+        item=self.by_widget[widget]
+        if item in self.extra_items and not self.extras:
+            self.more.setChecked(True)
+        self.list.setCurrentItem(item)
 
     def resizeEvent(self,event):
         super().resizeEvent(event)
@@ -203,54 +220,17 @@ class Navigation(QWidget):
         self.brand.setVisible(not compact)
         self.period_label.setVisible(not compact)
         self.period.setVisible(not compact)
-        self.search.setText("" if compact else "  Find a page")
+        self.add_control.setText("" if compact else "Add")
+        self.more.setText("⋯" if compact else "More tools")
         for header in self.sections:
-            header.setHidden(compact)
-        for _,item,title,_ in self.entries:
+            header.setHidden(compact or (header in self.extra_items and not self.extras))
+        for _,item,title in self.entries:
             item.setText("" if compact else title)
             item.setData(Qt.ItemDataRole.AccessibleTextRole,title)
 
-    def find_page(self):
-        if not self.isEnabled():
-            return
-        dialog=QDialog(self)
-        dialog.setWindowTitle("Find a page")
-        dialog.resize(420,370)
-        layout=QVBoxLayout(dialog)
-        search=QLineEdit()
-        search.setAccessibleName("Search pages")
-        search.setPlaceholderText("Search pages…")
-        layout.addWidget(search)
-        matches=QListWidget()
-        matches.setAccessibleName("Matching pages")
-        layout.addWidget(matches)
-
-        def search_changed(query):
-            matches.clear()
-            for index,(_,item,title,keywords) in enumerate(self.entries):
-                if all(word in (title+" "+keywords).casefold() for word in query.casefold().split()):
-                    match=QListWidgetItem(item.icon(),title)
-                    match.setData(Qt.ItemDataRole.UserRole,index)
-                    matches.addItem(match)
-            if matches.count():
-                matches.setCurrentRow(0)
-
-        def open_page(item):
-            if item:
-                dialog.accept()
-                self.setCurrentIndex(item.data(Qt.ItemDataRole.UserRole))
-
-        def move_selection(step):
-            if matches.count():
-                matches.setCurrentRow((matches.currentRow()+step)%matches.count())
-
-        for key,step in (("Down",1),("Up",-1)):
-            arrow=QShortcut(QKeySequence(key),search)
-            arrow.setContext(Qt.ShortcutContext.WidgetShortcut)
-            arrow.activated.connect(lambda step=step:move_selection(step))
-        search_changed("")
-        search.textChanged.connect(search_changed)
-        search.returnPressed.connect(lambda:open_page(matches.currentItem()))
-        matches.itemActivated.connect(open_page)
-        search.setFocus()
-        dialog.exec()
+    def toggle_extras(self,visible):
+        self.extras=visible
+        if not visible and self.list.currentItem() in self.extra_items:
+            self.setCurrentIndex(0)
+        for item in self.extra_items:
+            item.setHidden(not visible or (self.compact and item in self.sections))

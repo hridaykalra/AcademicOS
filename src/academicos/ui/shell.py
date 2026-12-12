@@ -1,7 +1,6 @@
 """Main window, serialized background operations and navigation."""
 
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
 from pathlib import Path
 import sqlite3
 from shutil import which
@@ -13,22 +12,23 @@ from zipfile import BadZipFile
 
 from PySide6.QtCore import QProcess, QTimer, Qt, Signal
 from PySide6.QtWidgets import (
-    QFileDialog, QLabel, QMainWindow, QMessageBox, QPushButton, QVBoxLayout, QWidget,
+    QFileDialog, QMainWindow, QMessageBox, QPushButton,
 )
 
 from ..adapters.ical import render_calendar, write_calendar
 from ..application.calendar_export import calendar_items
-from ..application.coursework import deliver_coursework_reminders, read_coursework, upcoming_coursework
+from ..application.coursework import deliver_coursework_reminders, read_coursework, save_coursework, set_coursework_status, upcoming_coursework
 from ..application.materials import read_materials
 from ..application.reports import read_report, report_options
-from ..application.revisions import backfill, calendar_zone, read_revisions
+from ..application.revisions import backfill, read_revisions
 from ..application.plans import expire_blocks, make_preview, next_block_expiry, read_plan, next_study_block
 from ..application.study import Sample, read_study, recover, start
-from ..application.syllabus import read_note, read_syllabus, topic_history
+from ..application.syllabus import read_note, read_syllabus, topic_history, workspace_coverage
 from ..application.timetable import read_timetable
 from ..application.workspace import Workspace, select_semester
 from ..storage.backup import activate_restore, export_profile, stage_restore
-from .coursework import CourseworkPage
+from .backup import BackupPage
+from .coursework import CourseworkPage, TodoDialog
 from .focus import FocusPage
 from .materials import MaterialsPage
 from .navigation import Navigation
@@ -47,6 +47,7 @@ class Shell(QMainWindow):
         super().__init__()
         self.profile = profile
         self.closing_session = False
+        self.active_workspace = None
         self.workspace = Workspace(database)
         self.worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="profile")
         self.operation_finished.connect(self.finish_operation, Qt.ConnectionType.QueuedConnection)
@@ -88,45 +89,43 @@ class Shell(QMainWindow):
         self.reports = ReportsPage()
         self.reports.requested.connect(self.load_report)
 
-        data = QWidget()
-        tools = QVBoxLayout(data)
-        tools.addWidget(QLabel("Back up your workspace or move it to another computer."))
-        for title, action in (("Export backup",self.export),("Restore backup",self.restore)):
-            button = QPushButton(title)
-            button.clicked.connect(action)
-            tools.addWidget(button,0,Qt.AlignmentFlag.AlignLeft)
-        tools.addStretch()
+        self.backup = BackupPage(self.export,self.restore)
 
-        for page,title,key,group,description,keywords in (
-            (self.today,"Today","today","Study","","overview daily review next"),
-            (self.plan,"Study plan","plan","Study","Plan sessions around your exams and availability.",
-             "exam agenda hours upcoming schedule"),
-            (self.focus,"FocusForge","focus","Study","Track focused study sessions and record what you learned.",
-             "timer session focus study"),
-            (self.syllabus,"Subjects","subjects","Academics","Review syllabi and track topic coverage.",
-             "syllabus topics outline revision"),
-            (self.coursework,"Coursework","coursework","Academics","Manage assignments, practicals and due dates.",
-             "assignment lab practical deadline"),
-            (self.timetable,"Timetable","timetable","Academics","Manage weekly classes and mark attendance.",
-             "calendar attendance class export"),
-            (self.materials,"Materials","materials","Academics","Find your subject resources, files and links.",
-             "files attachments web links tags"),
-            (self.editor,"Workspace","workspace","Tools","Manage programmes, academic years and teaching periods.",
-             "setup semester course term"),
-            (self.reports,"Reports","reports","Tools","Explore your focus, progress and attendance over time.",
-             "analytics statistics progress"),
-            (data,"Backup & data","data","Tools","Export and restore your AcademicOS profile.",
-             "backup restore settings privacy"),
+        for page,title,key,group,description,extra in (
+            (self.today,"Today","today","Study","",False),
+            (self.editor,"Workspace","workspace","Study","Create a year and add its subjects.",False),
+            (self.syllabus,"Subjects","subjects","Study","Paste syllabus units and track topic coverage.",False),
+            (self.materials,"PDF folders","materials","Study","Keep your PDFs together by subject.",False),
+            (self.plan,"Study plan","plan","Study","Turn your syllabus and study hours into a plan.",False),
+            (self.focus,"FocusForge","focus","Study","Start a focused session for a subject or topic.",False),
+            (self.backup,"Backup & data","data","Data","Save a backup or restore one from another computer.",False),
+            (self.coursework,"Coursework","coursework","Extra tools","Manage assignments, practicals and due dates.",True),
+            (self.timetable,"Timetable","timetable","Extra tools","Manage weekly classes and mark attendance.",True),
+            (self.reports,"Reports","reports","Extra tools","Explore your focus, progress and attendance over time.",True),
         ):
-            self.navigation.add_page(page,title,key,group,description,keywords)
+            self.navigation.add_page(page,title,key,group,description,extra=extra)
+
+        for title,action in (
+            ("New workspace",self.add_year),
+            ("Subject",self.add_subject),
+            ("Paste syllabus unit",self.add_unit),
+            ("PDFs",self.add_pdf),
+            ("To-do",self.add_todo),
+        ):
+            self.navigation.add_menu.addAction(title).triggered.connect(action)
 
         self.today.open_workspace.connect(lambda:self.navigation.setCurrentWidget(self.editor))
+        self.today.add_subject.connect(self.add_subject)
+        self.today.paste_syllabus.connect(self.add_unit)
         self.today.open_plan.connect(lambda:self.navigation.setCurrentWidget(self.plan))
+        self.editor.subject_requested.connect(self.open_subject)
         self.today.open_coursework.connect(lambda:self.navigation.setCurrentWidget(self.coursework))
+        self.today.add_task.connect(self.add_todo)
+        self.today.complete_task.connect(self.finish_todo)
         self.today.start_block.connect(self.start_plan_block)
         self.today.start_review.connect(self.start_review)
         self.navigation.currentChanged.connect(self.page_changed)
-        self.navigation.period_changed.connect(lambda key:self.write(select_semester,(key,),None))
+        self.navigation.period_changed.connect(self.switch_workspace)
         self.reminder_timer = QTimer(self)
         self.reminder_timer.setSingleShot(True)
         self.reminder_timer.timeout.connect(self.check_coursework_reminders)
@@ -134,6 +133,83 @@ class Shell(QMainWindow):
         self.plan_timer.setSingleShot(True)
         self.plan_timer.timeout.connect(self.catch_up_plan)
         self.read_workspace()
+
+    def navigate_without_loading(self,page):
+        self.navigation.blockSignals(True)
+        self.navigation.setCurrentWidget(page)
+        self.navigation.blockSignals(False)
+
+    def add_year(self):
+        self.navigate_without_loading(self.editor)
+        self.editor.create_year()
+
+    def add_subject(self):
+        self.navigate_without_loading(self.editor)
+        self.editor.add_subject()
+
+    def open_subject(self,key):
+        self.navigate_without_loading(self.syllabus)
+        self.load_syllabus(key)
+
+    def add_unit(self):
+        if self.navigation.currentWidget() is self.syllabus and self.syllabus.subject.currentData() is not None:
+            self.syllabus.open_paste()
+        else:
+            self.navigate_without_loading(self.syllabus)
+            self.load_syllabus(None,after=lambda data:
+                self.syllabus.open_paste() if len(data[0])==1 else
+                self.statusBar().showMessage("Choose a subject, then select Paste syllabus unit."))
+
+    def add_pdf(self):
+        if self.navigation.currentWidget() is self.materials and not self.materials.folder_mode:
+            self.materials.choose_pdfs()
+        else:
+            self.navigate_without_loading(self.materials)
+            self.materials.show_folders()
+            def choose(data):
+                if len(data[0])==1:
+                    self.materials.show_files()
+                    self.materials.choose_pdfs()
+                else:
+                    self.statusBar().showMessage("Open a subject folder, then select Add PDFs.")
+            self.load_materials(None,"",after=choose)
+
+    def add_todo(self):
+        def loaded(snapshot,error):
+            if error:
+                self.statusBar().showMessage(error)
+                return
+            records,active=snapshot
+            subjects=[row for row in records["subject"] if row.parent==active and not row.archived]
+            if not subjects:
+                self.statusBar().showMessage("Add a subject before creating a to-do.")
+                self.add_subject()
+                return
+            dialog=TodoDialog(subjects,self)
+            def saved(_,error):
+                if error:
+                    dialog.error.setText(error)
+                    dialog.open()
+                else:
+                    dialog.deleteLater()
+            dialog.accepted.connect(lambda:self.write(save_coursework,dialog.values(),saved))
+            dialog.rejected.connect(dialog.deleteLater)
+            dialog.open()
+        self.navigate_without_loading(self.today)
+        self.submit(self.workspace.snapshot,loaded)
+
+    def finish_todo(self,key):
+        def completed(_,error):
+            if error:
+                self.today.reset_task(key)
+        self.write(set_coursework_status,(key,"finished"),completed)
+
+    def switch_workspace(self,key):
+        def selected(_,error):
+            if not error:
+                self.editor.active=key
+                self.materials.show_folders()
+        self.write(select_semester,(key,),selected)
 
     def arm_plan_timer(self, deadline):
         self.plan_timer.stop()
@@ -213,7 +289,7 @@ class Shell(QMainWindow):
                                                 uuid4().hex,block),started)
 
     def load_focus(self):
-        self.submit(lambda: read_study(self.workspace.database), self.show_focus)
+        self.submit(lambda: read_study(self.workspace.database,active_only=True), self.show_focus)
 
     def show_focus(self, data, error):
         if error:
@@ -230,14 +306,16 @@ class Shell(QMainWindow):
                 self.load_focus()
         self.submit(lambda: self.workspace.write(command, *args), done)
 
-    def load_materials(self,subject,search):
+    def load_materials(self,subject,search,*,after=None):
         def loaded(data,error):
             if error:
                 self.statusBar().showMessage(error)
             else:
                 self.materials.refresh(data)
+                if after:
+                    after(data)
         self.submit(lambda:read_materials(self.workspace.database,subject,search,
-                                          include_coursework=True),loaded)
+                                          include_coursework=True,active_only=True),loaded)
 
     def open_coursework_materials(self,subject,task):
         self.materials.subject.blockSignals(True)
@@ -245,6 +323,7 @@ class Shell(QMainWindow):
         self.materials.subject.blockSignals(False)
         self.materials.search.clear()
         self.materials.task=task
+        self.materials.show_files()
         self.navigation.blockSignals(True)
         self.navigation.setCurrentWidget(self.materials)
         self.navigation.blockSignals(False)
@@ -275,7 +354,8 @@ class Shell(QMainWindow):
 
     def load_coursework(self):
         def query():
-            return (read_coursework(self.workspace.database),
+            _,active=self.workspace.snapshot()
+            return (read_coursework(self.workspace.database,active),
                     self.workspace.write(deliver_coursework_reminders,affects_plan=False))
         def loaded(result,error):
             if error:
@@ -348,16 +428,18 @@ class Shell(QMainWindow):
             self.timetable.load()
         elif self.navigation.widget(index) is self.reports:
             self.open_reports()
-        elif index == 0:
+        elif index == 0 or self.navigation.widget(index) is self.editor:
             self.read_workspace()
 
-    def load_syllabus(self, subject):
+    def load_syllabus(self, subject, *, after=None):
         def loaded(data, error):
             if error:
                 self.statusBar().showMessage(error)
             else:
                 self.syllabus.refresh(data)
-        self.submit(lambda: read_syllabus(self.workspace.database, subject), loaded)
+                if after:
+                    after(data)
+        self.submit(lambda: read_syllabus(self.workspace.database,subject,active_only=True),loaded)
 
     def load_note(self, topic):
         def loaded(body, error):
@@ -384,6 +466,7 @@ class Shell(QMainWindow):
                     next_study_block(self.workspace.database, semester),
                     next_block_expiry(self.workspace.database),
                     upcoming_coursework(self.workspace.database,semester),
+                    workspace_coverage(self.workspace.database,semester),
                     self.workspace.write(deliver_coursework_reminders,affects_plan=False))
         self.submit(query, self.show_workspace)
 
@@ -391,12 +474,15 @@ class Shell(QMainWindow):
         if error:
             self.statusBar().showMessage(error)
             return
-        workspace,revisions,block,deadline,coursework,reminders=snapshot
+        workspace,revisions,block,deadline,coursework,coverage,reminders=snapshot
         self.show_reminders(reminders)
         self.arm_plan_timer(deadline)
         self.editor.refresh(workspace)
-        self.today.refresh(workspace,revisions,block,coursework)
+        self.today.refresh(workspace,revisions,block,coursework,coverage)
         records,active=workspace
+        if active != self.active_workspace:
+            self.active_workspace=active
+            self.materials.show_folders()
         courses={record.id for record in records["course"] if not record.archived}
         years={record.id for record in records["academic_year"] if record.parent in courses}
         self.navigation.set_periods([

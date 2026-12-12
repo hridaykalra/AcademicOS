@@ -16,7 +16,7 @@ from academicos.application.syllabus import (
     read_syllabus, save_note, set_coverage, topic_history,
 )
 from academicos.application.workspace import (
-    Record, Workspace, archive_record, save_record, select_semester,
+    Record, Workspace, archive_record, create_workspace, save_record, select_semester,
 )
 from academicos.storage.backup import active_database, activate_restore, export_profile, stage_restore
 from academicos.storage.database import MIGRATIONS, connect, initialize
@@ -60,6 +60,25 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(reopened.snapshot()[0]["subject"][0].name, "Optics")
         with self.assertRaisesRegex(ValueError, "active teaching period"):
             self.workspace.write(select_semester, semester)
+
+    def test_workspace_years_scope_syllabus_materials_and_coverage(self):
+        from academicos.application.syllabus import workspace_coverage
+
+        write=self.workspace.write
+        year1=write(create_workspace,"Year 1","2026-01-01","2026-12-31")
+        first=write(save_record,"subject",Record(0,"Physics",year1,False))
+        write(accept_outline,first,"Waves\n  Refraction","first")
+        topic=read_syllabus(self.database,first)[3][0][0]
+        write(set_coverage,topic,"covered","covered")
+        self.assertEqual(workspace_coverage(self.database,year1),(1,1))
+        year2=write(create_workspace,"Year 2","2027-01-01","2027-12-31")
+        second=write(save_record,"subject",Record(0,"Optics",year2,False))
+        self.assertEqual(self.workspace.snapshot()[1],year2)
+        self.assertEqual([row[0] for row in read_syllabus(self.database,active_only=True)[0]],[second])
+        self.assertEqual([row[0] for row in read_materials(self.database,active_only=True)[0]],[second])
+        self.assertEqual(workspace_coverage(self.database,year2),(0,0))
+        write(select_semester,year1)
+        self.assertEqual(read_syllabus(self.database,active_only=True)[1],first)
 
     def test_backup_round_trip_preserves_ids_and_retains_previous_file(self):
         self.populate()

@@ -14,11 +14,18 @@ ACTIVE_SUBJECTS = """
 """
 
 
-def read_syllabus(database, subject=None):
+def workspace_subjects(db, active_only=False):
+    scope = "" if not active_only else """AND t.id=(
+        SELECT json_extract(value_json,'$') FROM setting WHERE key='active_semester'
+    )"""
+    return [tuple(row) for row in db.execute(
+        "SELECT s.id,s.name,t.name " + ACTIVE_SUBJECTS + scope + " ORDER BY t.name,s.name,s.id"
+    )]
+
+
+def read_syllabus(database, subject=None, *, active_only=False):
     with closing(connect(database)) as db:
-        subjects = [tuple(row) for row in db.execute(
-            "SELECT s.id, s.name, t.name " + ACTIVE_SUBJECTS + " ORDER BY t.name, s.name, s.id"
-        )]
+        subjects = workspace_subjects(db, active_only)
         if subjects and subject not in {item[0] for item in subjects}:
             subject = subjects[0][0]
         if not subjects:
@@ -199,3 +206,17 @@ def read_note(database, topic):
     with closing(connect(database)) as db:
         row = db.execute("SELECT body FROM note WHERE topic=?", (topic,)).fetchone()
         return row[0] if row else ""
+
+
+def workspace_coverage(database, semester):
+    with closing(connect(database)) as db:
+        counts = db.execute("""SELECT count(*),count(*) FILTER (WHERE (
+                SELECT coverage FROM topic_event e WHERE e.topic=t.id AND e.coverage IS NOT NULL
+                ORDER BY e.at_utc DESC,e.id DESC LIMIT 1
+            )='covered')
+            FROM topic t JOIN unit u ON u.id=t.unit JOIN subject s ON s.id=u.subject
+            WHERE s.semester=? AND s.archived=0 AND u.archived=0 AND t.archived=0
+            AND NOT EXISTS (SELECT 1 FROM topic p WHERE p.id=t.parent_topic AND p.archived=1)
+            AND NOT EXISTS (SELECT 1 FROM topic c WHERE c.parent_topic=t.id AND c.archived=0)""",
+            (semester,)).fetchone()
+        return counts[1], counts[0]

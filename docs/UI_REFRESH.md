@@ -17,3 +17,11 @@ The five activity screens use a primary action in the toolbar, contextual action
 The laptop-size regression exercises topic coverage, status updates and scoped attachments, material search, attendance marking, and report drilldowns. It also checks that the five primary controls remain visible at 800×600. The screenshots use synthetic student data.
 
 ![Subjects with syllabus coverage and a selected-topic panel](images/subjects.png)
+
+## Workspace-first setup in 0.4.0
+
+Create one workspace year, add subjects, and paste syllabus units. Use Add for setup and new items. Each subject has a PDF folder, and Today shows coverage and checkable to-dos. FocusForge keeps optional session fields behind Session options. Study Plan can set a recurring study window from one dialog, and backup and restore each have a dedicated panel. More tools contains Coursework, Timetable, and Reports.
+
+The end-to-end desktop test starts from an empty profile and exercises the new flow at 1366×768. It also checks the compact controls at 800×600. The main data tables remain compatible with existing profiles.
+
+![AcademicOS subject PDF folders](images/pdf-folders.png)

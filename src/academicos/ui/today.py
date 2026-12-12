@@ -22,15 +22,21 @@ def text(value="",name=""):
 
 class TodayPage(QWidget):
     open_workspace=Signal()
+    add_subject=Signal()
+    paste_syllabus=Signal()
     open_plan=Signal()
     open_coursework=Signal()
     start_block=Signal(object)
     start_review=Signal(object)
+    add_task=Signal()
+    complete_task=Signal(int)
 
     def __init__(self):
         super().__init__()
         self.block=None
         self.has_period=False
+        self.has_subjects=False
+        self.has_outline=False
         layout=QVBoxLayout(self)
         layout.setContentsMargins(3,0,3,0)
         layout.setSpacing(16)
@@ -61,17 +67,18 @@ class TodayPage(QWidget):
         self.columns.setSpacing(12)
         self.revision_list=self.make_list("Revision queue",["Topic","Due","Evidence"])
         self.revision_list.itemActivated.connect(self.review)
-        self.due_coursework=self.make_list("Upcoming coursework",["Coursework","Deadline"])
+        self.due_coursework=self.make_list("To-dos",["To-do","Due"])
         self.due_coursework.itemActivated.connect(lambda *_:self.open_coursework.emit())
         self.review_button=QPushButton("Start review")
         self.review_button.setObjectName("Subtle")
         self.review_button.setEnabled(False)
         self.review_button.clicked.connect(self.review_selected)
         self.revisions=self.section("Revision queue",self.revision_list,self.review_button)
-        open_coursework=QPushButton("Open coursework")
-        open_coursework.setObjectName("Subtle")
-        open_coursework.clicked.connect(self.open_coursework.emit)
-        self.coursework=self.section("Coursework",self.due_coursework,open_coursework)
+        self.add_task_button=QPushButton("Add to-do")
+        self.add_task_button.setObjectName("Subtle")
+        self.add_task_button.clicked.connect(self.add_task.emit)
+        self.coursework=self.section("To-dos",self.due_coursework,self.add_task_button)
+        self.due_coursework.itemChanged.connect(self.mark_task)
         layout.addLayout(self.columns,1)
         self.wide=None
         self.arrange(False)
@@ -124,10 +131,14 @@ class TodayPage(QWidget):
     def primary_action(self):
         if self.block:
             self.start_block.emit(self.block)
-        elif self.has_period:
-            self.open_plan.emit()
-        else:
+        elif not self.has_period:
             self.open_workspace.emit()
+        elif not self.has_subjects:
+            self.add_subject.emit()
+        elif not self.has_outline:
+            self.paste_syllabus.emit()
+        else:
+            self.open_plan.emit()
 
     def review(self,item,_column):
         row=item.data(0,Qt.ItemDataRole.UserRole)
@@ -145,14 +156,30 @@ class TodayPage(QWidget):
                     self.review(item,0)
                     return
 
-    def refresh(self,workspace,revisions,block,coursework):
+    def mark_task(self,item,column):
+        key=item.data(0,Qt.ItemDataRole.UserRole)
+        if column==0 and key is not None and item.checkState(0)==Qt.CheckState.Checked:
+            self.complete_task.emit(key)
+
+    def reset_task(self,key):
+        for index in range(self.due_coursework.topLevelItemCount()):
+            item=self.due_coursework.topLevelItem(index)
+            if item.data(0,Qt.ItemDataRole.UserRole)==key:
+                item.setCheckState(0,Qt.CheckState.Unchecked)
+                break
+
+    def refresh(self,workspace,revisions,block,coursework,coverage=(0,0)):
         self.block=block
         records,active=workspace
         period=next((item for item in records["semester"] if item.id==active),None)
         self.has_period=period is not None
+        count=sum(subject.parent==active and not subject.archived for subject in records["subject"])
+        self.has_subjects=count>0
+        covered,total=coverage
+        self.has_outline=total>0
         if period:
-            count=sum(subject.parent==active and not subject.archived for subject in records["subject"])
-            self.summary.setText(f"{period.name}  ·  {count} active subject{'s' if count!=1 else ''}")
+            progress=f"  ·  {covered} of {total} topics covered" if total else ""
+            self.summary.setText(f"{period.name}  ·  {count} active subject{'s' if count!=1 else ''}{progress}")
         else:
             self.summary.setText("Set up a teaching period to bring your classes and study plans together.")
         if block:
@@ -161,6 +188,16 @@ class TodayPage(QWidget):
             length=(block["end_utc"]-block["start_utc"])//60
             self.hero_detail.setText(f"{block['subject_name']}  ·  {stamp(block['start_utc'])}  ·  {length} min")
             self.primary.setText("Start study")
+        elif period and not self.has_subjects:
+            self.hero_label.setText("NEXT STEP")
+            self.hero_title.setText("Add your first subject")
+            self.hero_detail.setText("Each subject gets a syllabus and its own PDF folder.")
+            self.primary.setText("Add subject")
+        elif period and not self.has_outline:
+            self.hero_label.setText("NEXT STEP")
+            self.hero_title.setText("Paste your syllabus")
+            self.hero_detail.setText("Start with one unit and its topics.")
+            self.primary.setText("Paste syllabus unit")
         elif period:
             self.hero_label.setText("STUDY PLAN")
             self.hero_title.setText("Set up your next study block")
@@ -169,18 +206,21 @@ class TodayPage(QWidget):
         else:
             self.hero_label.setText("GET STARTED")
             self.hero_title.setText("Create your academic workspace")
-            self.hero_detail.setText("Add a programme, academic year, and teaching period to get started.")
+            self.hero_detail.setText("Create a workspace for the year, then add subjects and paste their syllabi.")
             self.primary.setText("Set up workspace")
+        self.add_task_button.setEnabled(bool(period))
+        today=datetime.now(calendar_zone()).date().isoformat()
         self.due_coursework.clear()
         for row in coursework:
-            self.due_coursework.addTopLevelItem(QTreeWidgetItem([
-                f"{row['title']} · {row['subject_name']}",deadline_label(row),
-            ]))
+            item=QTreeWidgetItem([f"{row['title']} · {row['subject_name']}",
+                                  "Today" if row["due_date"]==today else deadline_label(row)])
+            item.setData(0,Qt.ItemDataRole.UserRole,row["id"])
+            item.setCheckState(0,Qt.CheckState.Unchecked)
+            self.due_coursework.addTopLevelItem(item)
         if not coursework:
-            self.due_coursework.addTopLevelItem(QTreeWidgetItem(["No active coursework"]))
+            self.due_coursework.addTopLevelItem(QTreeWidgetItem(["No open to-dos"]))
         self.revision_list.clear()
         self.review_button.setEnabled(False)
-        today=datetime.now(calendar_zone()).date().isoformat()
         for row,reasons in revisions:
             due=row["due_date"]
             label="Overdue" if due<today else "Today" if due==today else due

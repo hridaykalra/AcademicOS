@@ -94,6 +94,35 @@ def deadline_label(row):
     return ("Overdue · "+label if row["due_utc"]<=int(time()) and row["status"] in ACTIVE else label)
 
 
+class TodoDialog(QDialog):
+    def __init__(self,subjects,parent):
+        super().__init__(parent)
+        self.setWindowTitle("Add to-do")
+        form=QFormLayout(self)
+        self.title=QLineEdit()
+        self.title.setPlaceholderText("For example, revise Unit 2")
+        self.subject=QComboBox()
+        for record in subjects:
+            self.subject.addItem(record.name,record.id)
+        self.due=QDateEdit(QDate.currentDate())
+        self.due.setCalendarPopup(True)
+        self.due.setDisplayFormat("dd MMM yyyy")
+        form.addRow("&To-do",self.title)
+        form.addRow("&Subject",self.subject)
+        form.addRow("&Date",self.due)
+        self.error=label()
+        form.addRow(self.error)
+        buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Save|QDialogButtonBox.StandardButton.Cancel)
+        buttons.button(QDialogButtonBox.StandardButton.Save).setText("Add to-do")
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        form.addRow(buttons)
+
+    def values(self):
+        return (None,self.subject.currentData(),"assignment",self.title.text(),
+                self.due.date().toString("yyyy-MM-dd"),None,"open","",None)
+
+
 class CourseworkPage(QWidget):
     write_requested=Signal(object,object,object)
     material_requested=Signal(object,object)

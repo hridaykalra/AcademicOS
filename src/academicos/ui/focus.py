@@ -67,9 +67,16 @@ class FocusPage(QWidget):
         self.purpose = QComboBox()
         self.purpose.addItem("Learn", "learn")
         self.purpose.addItem("Review", "review")
-        for title, field in (("&Subject", self.subject), ("&Topic", self.topic),
-                             ("Session &goal", self.goal), ("&Purpose", self.purpose)):
-            fields.addRow(title, field)
+        fields.addRow("&Subject",self.subject)
+        fields.addRow("&Topic",self.topic)
+        self.options=QCheckBox("Session options")
+        fields.addRow(self.options)
+        fields.addRow("Session &goal",self.goal)
+        fields.addRow("&Purpose",self.purpose)
+        for field in (self.goal,self.purpose):
+            fields.setRowVisible(field,False)
+        self.options.toggled.connect(lambda visible:(
+            fields.setRowVisible(self.goal,visible),fields.setRowVisible(self.purpose,visible)))
         self.subject.currentIndexChanged.connect(self.choose_subject)
         layout.addLayout(fields)
         timer_panel=QFrame()
@@ -138,6 +145,7 @@ class FocusPage(QWidget):
 
     def refresh(self, data):
         subjects, self.leaves, sessions = data
+        was_active=self.active is not None
         self.active = next((r for r in sessions if r["state"] in ("running", "paused")), None)
         selected = self.active["subject"] if self.active else self.subject.currentData()
         self.subject.blockSignals(True)
@@ -151,6 +159,9 @@ class FocusPage(QWidget):
             self.topic.setCurrentIndex(max(0, self.topic.findData(self.active["topic"])))
             self.goal.setText(self.active["goal"] or "")
             self.purpose.setCurrentIndex(self.purpose.findData(self.active["purpose"]))
+        if was_active and not self.active and not self.options.isChecked():
+            self.purpose.setCurrentIndex(0)
+            self.goal.clear()
         self.history.clear()
         for row in sessions:
             if row["state"] != "finished":
@@ -165,7 +176,7 @@ class FocusPage(QWidget):
 
     def sync(self):
         running = self.active is not None and self.active["state"] == "running"
-        self.primary.setText("&Pause" if running else "&Resume" if self.active else "&Start")
+        self.primary.setText("&Pause" if running else "&Resume" if self.active else "&Start focus session")
         self.primary.setEnabled(bool(self.active) or self.subject.count() > 0)
         for button in (self.interrupt,self.finish_button,self.discard):
             button.setVisible(self.active is not None)

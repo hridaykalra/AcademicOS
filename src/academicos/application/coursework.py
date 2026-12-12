@@ -69,7 +69,8 @@ def _coursework_rows(db, semester=None, active_only=False):
 def read_coursework(database,semester=None):
     with closing(connect(database)) as db:
         subjects=[tuple(row) for row in db.execute(
-            "SELECT s.id,s.name,t.name "+ACTIVE_SUBJECTS+" ORDER BY t.name,s.name,s.id"
+            "SELECT s.id,s.name,t.name "+ACTIVE_SUBJECTS+
+            " AND (? IS NULL OR t.id=?) ORDER BY t.name,s.name,s.id",(semester,semester)
         )]
         rows=[]
         for row in _coursework_rows(db,semester):

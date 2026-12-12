@@ -396,3 +396,11 @@ def next_study_block(database, semester):
             WHERE p.state='current' AND p.semester=? AND b.status='scheduled'
             AND s.archived=0 ORDER BY b.start_utc,b.id LIMIT 1""", (semester,)).fetchone()
         return dict(row) if row else None
+
+
+def save_study_window(db, semester, start, end, daily):
+    """Add a first recurring study window without replacing other commitments."""
+    if db.execute("SELECT 1 FROM availability WHERE semester=?", (semester,)).fetchone():
+        raise ValueError("This workspace already has study hours. Edit them from Study hours.")
+    for weekday in range(1,8 if daily else 6):
+        save_availability(db,semester,None,weekday,"",start,end,"weekly")
