@@ -3,8 +3,8 @@
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
-    QComboBox, QFrame, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMenu,
-    QPushButton, QScrollArea, QStackedWidget, QVBoxLayout, QWidget,
+    QComboBox, QFrame, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
+    QScrollArea, QStackedWidget, QVBoxLayout, QWidget,
 )
 
 
@@ -113,12 +113,6 @@ class Navigation(QWidget):
         self.header_workspace.setMaximumWidth(225)
         self.header_workspace.hide()
         header.addWidget(self.header_workspace)
-        header.addSpacing(8)
-        self.add_control=QPushButton("+ Add")
-        self.add_control.setObjectName("Primary")
-        self.add_menu=QMenu(self.add_control)
-        self.add_control.setMenu(self.add_menu)
-        header.addWidget(self.add_control)
         main.addLayout(header)
         main.addWidget(self.stack,1)
         outer.addLayout(main,1)

@@ -99,7 +99,7 @@ class Shell(QMainWindow):
         self.materials = MaterialsPage(profile)
         self.materials.load_requested.connect(self.load_materials)
         self.materials.write_requested.connect(self.write)
-        self.materials.subject_requested.connect(self.add_subject)
+        self.materials.subject_requested.connect(lambda: self.add_subject(after=self.open_subject_pdfs))
         self.materials.download_requested.connect(self.download_material)
         self.coursework = CourseworkPage()
         self.coursework.write_requested.connect(self.write)
@@ -131,22 +131,8 @@ class Shell(QMainWindow):
         ):
             self.navigation.add_page(page,title,key,group,description,extra=extra)
 
-        for title, action in (
-            ("New workspace", self.add_year),
-            ("New subject", self.add_subject),
-            ("Add syllabus", self.add_unit),
-            ("New task", self.add_todo),
-            ("New assignment", self.add_assignment),
-            ("Upload PDFs", self.add_pdf),
-        ):
-            self.navigation.add_menu.addAction(title).triggered.connect(action)
-        self.new_folder = self.navigation.add_menu.addAction("New folder")
-        self.new_folder.triggered.connect(self.materials.new_folder)
-        self.new_exam = self.navigation.add_menu.addAction("Add exam")
-        self.new_exam.triggered.connect(self.add_exam)
-        self.navigation.add_menu.aboutToShow.connect(self.update_add_menu)
-
         self.today.open_workspace.connect(self.add_year)
+        self.today.new_workspace.connect(self.add_year)
         self.today.add_subject.connect(self.add_subject)
         self.today.paste_syllabus.connect(self.add_unit)
         self.today.add_task.connect(self.add_todo)
@@ -179,18 +165,6 @@ class Shell(QMainWindow):
         self.navigation.blockSignals(True)
         self.navigation.setCurrentWidget(page)
         self.navigation.blockSignals(False)
-
-    def update_add_menu(self):
-        self.new_folder.setVisible(self.navigation.currentWidget() is self.materials
-                                   and not self.materials.folder_mode)
-        self.new_exam.setVisible(self.navigation.currentWidget() is self.plan)
-
-    def add_exam(self):
-        def open_exam(subject):
-            self.navigate_without_loading(self.plan)
-            self.load_plan(after=lambda: self.plan.exam_editor(None, subject=subject))
-
-        self.with_subject("Add exam", open_exam)
 
     def add_year(self, *, after=None):
         self.editor.create_year(submit=partial(self.write, after=after))
@@ -256,24 +230,8 @@ class Shell(QMainWindow):
         self.navigate_without_loading(self.materials)
         self.materials.open_subject(subject)
 
-    def add_pdf(self):
-        if self.navigation.currentWidget() is self.materials and not self.materials.folder_mode:
-            self.materials.choose_pdfs()
-            return
-        def upload(subject):
-            self.navigate_without_loading(self.materials)
-            self.materials.show_files()
-            self.materials.folder = None
-            self.materials.task = None
-            self.load_materials(subject, "", after=lambda _: self.materials.choose_pdfs())
-
-        self.with_subject("Upload PDFs", upload)
-
     def add_todo(self):
-        page = self.navigation.currentWidget()
-        subject = page.subject.currentData() if page is self.syllabus or (
-            page is self.materials and not page.folder_mode) else None
-        self.open_task(subject=subject)
+        self.open_task()
 
     def edit_task(self, row):
         self.open_task(row)
@@ -472,7 +430,7 @@ class Shell(QMainWindow):
                 self.statusBar().showMessage(error)
             else:
                 materials, folders = data
-                self.materials.refresh(materials, folders)
+                self.materials.refresh(materials, folders, workspace=self.active_workspace)
                 if after:
                     after(materials)
 
@@ -614,7 +572,7 @@ class Shell(QMainWindow):
                 self.statusBar().showMessage(error)
             else:
                 syllabus, coverage = data
-                self.syllabus.refresh(syllabus, coverage)
+                self.syllabus.refresh(syllabus, coverage, workspace=self.active_workspace)
                 if after:
                     after(syllabus)
         database = self.workspace.database

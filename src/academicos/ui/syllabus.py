@@ -373,9 +373,11 @@ class SyllabusPage(QWidget):
         self.library, shelf_layout = panel()
         self.cards = SubjectCards(self.choose_subject)
         self.cards.setAccessibleName("Subjects and syllabus coverage")
-        shelf_layout.addWidget(self.cards)
+        self.library_hint = label()
+        shelf_layout.addWidget(self.library_hint)
         self.first_subject = button("Add your first subject", self.subject_requested.emit, primary=True)
         shelf_layout.addWidget(self.first_subject, 0, Qt.AlignmentFlag.AlignLeft)
+        shelf_layout.addWidget(self.cards)
         layout.addWidget(self.library)
         self.library_space = QWidget()
         layout.addWidget(self.library_space, 1)
@@ -389,7 +391,7 @@ class SyllabusPage(QWidget):
             lambda _: self.subject_changed.emit(self.subject.currentData())
         )
         self.subject_title = label("", "SectionTitle")
-        controls.addWidget(self.subject_title, 1)
+        controls.addWidget(self.subject_title)
         self.paste_button = button("&Paste syllabus", self.open_paste, primary=True)
         self.import_button = button("Import outline", self.open_import)
         self.subject_tools, self.subject_actions = actions_menu(self, (
@@ -399,8 +401,11 @@ class SyllabusPage(QWidget):
             ("Remove subject", self.remove_subject),
         ), "Subject actions")
         controls.addWidget(self.paste_button)
+        controls.addStretch(1)
         controls.addWidget(self.subject_tools)
         layout.addLayout(controls)
+        self.empty_syllabus = label("Paste your syllabus to turn its units and topics into a checklist.")
+        layout.addWidget(self.empty_syllabus)
 
         summary, summary_layout = panel()
         summary_layout.setContentsMargins(14, 10, 14, 10)
@@ -583,7 +588,7 @@ class SyllabusPage(QWidget):
         if ok:
             self.write_requested.emit(save_note, (self.subject.currentData(), topic, text), None)
 
-    def refresh(self, data, coverages=()):
+    def refresh(self, data, coverages=(), *, workspace=None):
         subjects, selection, units, topics = data
         same_subject = selection == self.subject.currentData()
         previous = self.node() if same_subject else None
@@ -625,10 +630,17 @@ class SyllabusPage(QWidget):
                 QTimer.singleShot(0, lambda: scroll.ensureWidgetVisible(self.cards.itemWidget(anchor))
                                   if self.cards.currentItem() is anchor else None)
         self.cards.setVisible(bool(subjects))
-        self.first_subject.setVisible(not subjects)
+        self.first_subject.setText("Add subject" if subjects else
+                                   "Add your first subject" if workspace is not None else "Create workspace")
+        self.library_hint.setText("Choose a subject to open its syllabus." if subjects else
+                                  "Start with a subject, then paste its syllabus." if workspace is not None else
+                                  "Create an academic year to keep your subjects together.")
         self.subject_title.setText(self.subject.currentText())
         for control in (self.summary, self.detail, self.subject_title, self.paste_button, self.subject_tools):
             control.setVisible(selection is not None)
+        self.summary.setVisible(selection is not None and bool(units))
+        self.detail.setVisible(selection is not None and bool(units))
+        self.empty_syllabus.setVisible(selection is not None and not units)
         self.tree.blockSignals(True)
         self.tree.clear()
         unit_items = {}

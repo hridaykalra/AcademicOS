@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.0 development build
+
+- Put creation actions beside each page’s content instead of in a shared header menu.
+- Guide a new student through creating a year, adding a subject, and opening its PDF library.
+- Show empty syllabus, PDF, and assignment states with a clear next action.
+
 ## 0.8.0 development build
 
 - Browse PDFs using subject cards and open folders alongside files.

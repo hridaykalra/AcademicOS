@@ -18,11 +18,13 @@
 
 - Reports for daily and subject-level focus, session drilldowns, coverage transitions, revision cycles, plan adherence and attendance.
 
-- The sidebar contains the workspace selector, Today, Subjects, PDFs, Assignments, Study Plan, and FocusForge. Today shows the next planned block or the open focus session. The page header contains a context-sensitive **+ Add** menu.
+- The sidebar contains the workspace selector, Today, Subjects, PDFs, Assignments, Study Plan, and FocusForge. Today shows the next planned block or the open focus session. Creation actions sit beside the relevant content. The first-use flow offers **Create workspace** on pages that need a year.
 
 - Workspaces are separate academic years with editable syllabus previews, stored original text, a daily checklist with up to three syllabus suggestions, topic-based coverage, and subject PDF folders.
 
 ## Verified
+
+- The 0.9.0 first-use walkthrough covered an empty profile, a year with no subjects, and populated libraries at laptop and compact widths. Local actions replace the shared Add menu. The Arch package built, and the installed Omarchy launcher opened on Wayland with a fresh profile.
 
 - The desktop acceptance workflow covers workspace creation, syllabus paste and corrections, task completion and explicit coverage, PDF upload and reopening, and workspace switching at 1366 × 768. Compact checks run at 800 × 600. The study workflow verifies plan preview and save, starting a block from Today, workspace switching during a session, and explicit coverage on finish.
 - The integrated build reached window shown in 580 ms in a single Wayland smoke test. An earlier foundation sample measured 63,489 KiB PSS and no measurable CPU use over five idle seconds.

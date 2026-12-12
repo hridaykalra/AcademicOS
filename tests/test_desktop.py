@@ -10,7 +10,7 @@ from test_documents import write_docx, write_pdf
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 os.environ.pop("QT_QPA_PLATFORMTHEME", None)
 
-from PySide6.QtCore import QTimer, Qt
+from PySide6.QtCore import QCoreApplication, QEvent, QTimer, Qt
 from PySide6.QtGui import QAccessible, QContextMenuEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QCheckBox, QFileDialog, QInputDialog, QMessageBox
@@ -32,6 +32,16 @@ class DesktopTests(unittest.TestCase):
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
         cls.app.setQuitOnLastWindowClosed(False)
+
+    def tearDown(self):
+        # Dispose test-owned windows while Qt can still deliver deletion events.
+        windows = [widget for widget in self.app.topLevelWidgets()
+                   if isinstance(widget, (Shell, QDialog)) and widget.parentWidget() is None]
+        for window in windows:
+            if window.isVisible():
+                window.close()
+            window.deleteLater()
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
     def wait_for(self, condition):
         deadline = monotonic() + 6
@@ -303,7 +313,12 @@ class DesktopTests(unittest.TestCase):
                 return next((dialog for dialog in parent.findChildren(kind) if dialog.isVisible()), None)
 
             def create_workspace(name):
-                shell.add_year()
+                shell.navigation.setCurrentWidget(shell.today)
+                self.wait_for(shell.navigation.isEnabled)
+                if shell.active_workspace is None:
+                    shell.today.primary.click()
+                else:
+                    shell.today.workspace_actions[0].trigger()
                 year = current_dialog(shell.editor, YearDialog)
                 year.name.setText(name)
                 save(year)
@@ -318,13 +333,7 @@ class DesktopTests(unittest.TestCase):
                 self.assertEqual([navigation.list.item(i).text() for i in range(navigation.list.count())],
                                  ["Today", "Subjects", "PDFs", "Assignments", "Study Plan", "FocusForge"])
                 self.assertIs(navigation.period.parentWidget(), navigation.sidebar)
-                self.assertFalse(navigation.sidebar.isAncestorOf(navigation.add_control))
-                self.assertFalse(navigation.add_control.visibleRegion().isEmpty())
-                actions = {action.text(): action for action in navigation.add_menu.actions()}
-                self.assertEqual(list(actions), ["New workspace", "New subject", "Add syllabus", "New task",
-                                                 "New assignment", "Upload PDFs", "New folder", "Add exam"])
-                navigation.add_menu.aboutToShow.emit()
-                self.assertFalse(actions["New folder"].isVisible())
+                self.assertFalse(hasattr(navigation, "add_control"))
                 first = create_workspace("2026–2027")
                 shell.today.primary.click()
                 subject_dialog = current_dialog(shell.editor, RecordDialog)
@@ -334,7 +343,7 @@ class DesktopTests(unittest.TestCase):
                 subject = shell.syllabus.subject.currentData()
                 original = ("UNIT I: Introduction\nOperating system basics\nSystem calls\n\n"
                             "Unit 2: Processes\nProcesses and threads; CPU scheduling")
-                actions["Add syllabus"].trigger()
+                shell.syllabus.paste_button.click()
                 self.wait_for(lambda: current_dialog(shell.syllabus, PasteSyllabusDialog) is not None)
                 draft = current_dialog(shell.syllabus, PasteSyllabusDialog)
                 draft.original.setPlainText(original)
@@ -376,7 +385,7 @@ class DesktopTests(unittest.TestCase):
 
                 shell.today.suggestions.itemWidget(shell.today.suggestions.topLevelItem(0), 2).click()
                 self.wait_for(lambda: shell.navigation.isEnabled() and len(read_tasks(database, first)[0]) == 2)
-                actions["New task"].trigger()
+                shell.today.new_task.click()
                 self.wait_for(lambda: current_dialog(shell, TaskDialog) is not None)
                 task = current_dialog(shell, TaskDialog)
                 task.title.setText("Submit assignment")
@@ -425,14 +434,13 @@ class DesktopTests(unittest.TestCase):
                 self.assertEqual(shell.syllabus.tree.topLevelItem(0).text(1), "1/2 · 50%")
                 shell.syllabus.pdf_button.click()
                 self.wait_for(lambda: shell.navigation.isEnabled() and shell.materials.subject.currentData() == subject)
-                shell.navigation.add_menu.aboutToShow.emit()
-                self.assertTrue(actions["New folder"].isVisible())
+                self.assertFalse(shell.materials.new_folder_button.visibleRegion().isEmpty())
                 with patch.object(QInputDialog, "getText", return_value=("Notes", True)):
-                    actions["New folder"].trigger()
+                    shell.materials.new_folder_button.click()
                     self.wait_for(lambda: shell.navigation.isEnabled() and shell.materials.folder is not None)
                 self.assertEqual(shell.materials.breadcrumb.text(), "PDFs / Operating Systems / Notes")
                 with patch.object(QFileDialog, "getOpenFileNames", return_value=([str(p) for p in pdfs], "PDF files")):
-                    actions["Upload PDFs"].trigger()
+                    shell.materials.pdf_button.click()
                     self.wait_for(lambda: shell.navigation.isEnabled() and shell.materials.tree.topLevelItemCount() == 2)
                 for pdf in pdfs:
                     pdf.unlink()
@@ -486,7 +494,7 @@ class DesktopTests(unittest.TestCase):
 
                 shell.resize(800, 600)
                 self.wait_for(lambda: shell.navigation.compact)
-                self.assertFalse(shell.navigation.add_control.visibleRegion().isEmpty())
+                self.assertFalse(shell.navigation.page_title.visibleRegion().isEmpty())
                 self.assertFalse(combo.visibleRegion().isEmpty())
                 self.open_first_subject(shell)
                 self.wait_for(shell.navigation.isEnabled)
@@ -509,8 +517,19 @@ class DesktopTests(unittest.TestCase):
             shell.show()
             try:
                 self.wait_for(shell.navigation.isEnabled)
+                shell.navigation.setCurrentWidget(shell.assignments)
+                self.wait_for(shell.navigation.isEnabled)
+                self.assertTrue(shell.assignments.create.isVisible())
+                self.assertFalse(shell.assignments.cancel.isVisible())
+                self.assertFalse(shell.assignments.save_button.isVisible())
                 with patch.object(QFileDialog, "getOpenFileNames", return_value=([], "")) as upload:
-                    shell.add_pdf()
+                    shell.navigation.setCurrentWidget(shell.syllabus)
+                    self.wait_for(shell.navigation.isEnabled)
+                    self.assertEqual(shell.syllabus.first_subject.text(), "Create workspace")
+                    shell.navigation.setCurrentWidget(shell.materials)
+                    self.wait_for(shell.navigation.isEnabled)
+                    self.assertEqual(shell.materials.first_subject.text(), "Create workspace")
+                    shell.materials.first_subject.click()
                     self.wait_for(lambda: shell.editor.findChild(YearDialog) is not None)
                     year_dialog = shell.editor.findChild(YearDialog)
                     year_dialog.name.setText("First year")
@@ -519,13 +538,22 @@ class DesktopTests(unittest.TestCase):
                     subject_dialog = shell.editor.findChild(RecordDialog)
                     subject_dialog.name.setText("Optics")
                     subject_dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Save).click()
-                    self.wait_for(lambda: shell.navigation.isEnabled() and upload.called)
+                    self.wait_for(lambda: shell.navigation.isEnabled() and shell.materials.subject.currentText() == "Optics")
+                    self.assertFalse(upload.called)
+                    self.assertFalse(shell.materials.pdf_button.visibleRegion().isEmpty())
+                    shell.materials.pdf_button.click()
                     self.assertIn("Optics", upload.call_args.args[1])
                     self.assertEqual(shell.materials.tree.topLevelItemCount(), 0)
                 first = shell.active_workspace
-                shell.add_assignment()
+                shell.navigation.setCurrentWidget(shell.syllabus)
+                self.wait_for(shell.navigation.isEnabled)
+                self.assertEqual(shell.syllabus.first_subject.text(), "Add subject")
+                self.assertFalse(shell.syllabus.first_subject.visibleRegion().isEmpty())
+                shell.navigation.setCurrentWidget(shell.assignments)
                 self.wait_for(shell.navigation.isEnabled)
                 page = shell.assignments
+                self.assertFalse(page.cancel.isVisible())
+                self.assertFalse(page.save_button.visibleRegion().isEmpty())
                 page.title.setText("Finish optics report")
                 page.save_button.click()
                 self.wait_for(lambda: shell.navigation.isEnabled() and page.list.topLevelItemCount() == 1)
@@ -581,9 +609,9 @@ class DesktopTests(unittest.TestCase):
                 hours.findChild(QCheckBox).setChecked(True)
                 save(hours)
                 self.wait_for(lambda: shell.navigation.isEnabled() and shell.plan.preview_button.isVisible())
-                shell.navigation.add_menu.aboutToShow.emit()
-                self.assertTrue(shell.new_exam.isVisible())
-                shell.new_exam.trigger()
+                shell.plan.tabs.setCurrentIndex(1)
+                self.assertFalse(shell.plan.exam_buttons[0].visibleRegion().isEmpty())
+                shell.plan.exam_buttons[0].click()
                 self.wait_for(lambda: any(dialog.isVisible() for dialog in shell.plan.findChildren(ExamDialog)))
                 exam = next(dialog for dialog in shell.plan.findChildren(ExamDialog) if dialog.isVisible())
                 exam.title.setText("Mechanics assessment")

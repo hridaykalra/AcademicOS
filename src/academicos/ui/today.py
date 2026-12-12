@@ -76,6 +76,7 @@ class TaskDialog(QDialog):
 
 class TodayPage(QWidget):
     open_workspace = Signal()
+    new_workspace = Signal()
     add_subject = Signal()
     paste_syllabus = Signal()
     add_task = Signal()
@@ -106,6 +107,7 @@ class TodayPage(QWidget):
         toolbar = QHBoxLayout()
         self.primary = button("Create workspace", self.primary_action, primary=True)
         self.options, self.workspace_actions = actions_menu(self, (
+            ("Create another workspace", self.new_workspace.emit),
             ("Rename workspace", self.rename_workspace.emit),
             ("Back up all workspaces", self.backup_requested.emit),
         ), "Workspace options")
@@ -127,7 +129,13 @@ class TodayPage(QWidget):
         self.next_block = None
         self.study_tools.hide()
 
-        self.checklist, tasks = panel("Study checklist")
+        self.checklist, tasks = panel()
+        checklist_header = QHBoxLayout()
+        checklist_header.addWidget(label("Study checklist", "SectionTitle"))
+        self.new_task = button("Add task", self.add_task.emit, primary=True)
+        checklist_header.addWidget(self.new_task)
+        checklist_header.addStretch()
+        tasks.addLayout(checklist_header)
         self.task_hint = label()
         tasks.addWidget(self.task_hint)
         self.tasks = prepare_table(QTreeWidget(), ["Task", "Due", "Subject"], [146, 130],
@@ -261,11 +269,12 @@ class TodayPage(QWidget):
         self.meter.setVisible(bool(total))
         self.meter.setRange(0, max(1, total))
         self.meter.setValue(count)
-        self.workspace_actions[0].setEnabled(active is not None)
+        self.workspace_actions[0].setVisible(active is not None)
+        self.workspace_actions[1].setVisible(active is not None)
         options = (("Create workspace", self.open_workspace) if active is None else
-                   ("Add your first subject", self.add_subject) if not subjects else
-                   ("Add syllabus", self.paste_syllabus) if not total else ("New task", self.add_task))
+                   ("Add your first subject", self.add_subject) if not subjects else ("Add syllabus", self.paste_syllabus))
         self.primary.setText(options[0])
+        self.primary.setVisible(not total)
         self.primary_signal = options[1]
         self.checklist.setVisible(active is not None)
         self.suggestion_panel.setVisible(bool(suggestions) or self.suggestion_feedback.isVisible())

@@ -18,15 +18,18 @@ class AssignmentsPage(QWidget):
         layout = QVBoxLayout(self)
         card, content = panel("Assignment checklist")
         self.title = QLineEdit()
-        self.title.setPlaceholderText("Assignment title")
+        self.title.setPlaceholderText("e.g. Submit chemistry lab report")
         self.title.setAccessibleName("Assignment title")
+        self.title.setMaximumWidth(440)
         self.title.returnPressed.connect(self.save)
         self.save_button = button("Add assignment", self.save, primary=True)
         self.cancel = button("Cancel edit", self.cancel_edit)
+        self.cancel.hide()
         fields = QHBoxLayout()
         fields.addWidget(self.title, 1)
         fields.addWidget(self.save_button)
         fields.addWidget(self.cancel)
+        fields.addStretch()
         content.addLayout(fields)
         self.hint = label()
         content.addWidget(self.hint)
@@ -67,20 +70,23 @@ class AssignmentsPage(QWidget):
         self.title.setVisible(workspace is not None)
         self.save_button.setVisible(workspace is not None)
         self.create.setVisible(workspace is None)
-        self.hint.setText("Create a workspace to list your assignments." if workspace is None else
-                          "" if rows else "Add your first assignment.")
+        self.hint.setText("Create an academic year to keep its assignments together." if workspace is None else
+                          "" if rows else "Enter a title above. Then tick it off when it’s done.")
+        self.hint.setVisible(not rows)
 
     def save(self):
         if self.workspace is None:
             return
         if not self.title.text().strip():
             self.hint.setText("Enter an assignment title.")
+            self.hint.show()
             self.title.setFocus()
             return
 
         def saved(_, error):
             if error:
                 self.hint.setText(error)
+                self.hint.show()
             else:
                 self.cancel_edit()
                 self.title.setFocus()

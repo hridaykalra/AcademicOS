@@ -139,13 +139,14 @@ class MaterialsPage(QWidget):
         self.back_button = button("", self.back_to_subject)
         toolbar.addWidget(self.back_button)
         toolbar.addStretch()
-        toolbar.addWidget(self.pdf_button)
         files_layout.addLayout(toolbar)
         self.breadcrumb = label("", "SectionTitle")
         files_layout.addWidget(self.breadcrumb)
         folder_tools = QHBoxLayout()
-        self.folder_actions, self.folder_controls = actions_menu(self, (
-            ("New folder", self.new_folder),
+        folder_tools.addWidget(self.pdf_button)
+        self.new_folder_button = button("New folder", self.new_folder)
+        folder_tools.addWidget(self.new_folder_button)
+        self.folder_actions, _ = actions_menu(self, (
             ("Rename folder", self.rename_folder),
             ("Delete folder", self.delete_folder),
         ), "Folder actions")
@@ -185,7 +186,10 @@ class MaterialsPage(QWidget):
         for widget in (self.title,self.details,self.open_button,self.download_button,self.more):
             info_layout.addWidget(widget)
         info_layout.addStretch()
-        files_layout.addWidget(ResponsiveSplit(library,info),1)
+        self.file_info = info
+        self.file_list = ResponsiveSplit(library, info)
+        files_layout.addWidget(self.file_list)
+        files_layout.addStretch()
         self.enable_actions()
 
     def show_folders(self):
@@ -303,13 +307,14 @@ class MaterialsPage(QWidget):
         self.pdf_button.setEnabled(self.subject.currentData() is not None)
         item = self.tree.currentItem()
         folder_selected = item is not None and item.data(0, Qt.ItemDataRole.UserRole + 1) is not None
+        self.file_info.setVisible(row is not None or folder_selected)
         self.open_button.setEnabled(row is not None or folder_selected)
         self.open_button.setText("Open folder" if folder_selected else "Open PDF")
         for control in (self.relink, self.more):
             control.setEnabled(row is not None)
         self.download_button.setEnabled(bool(row and row["kind"] != "web"))
         self.file_actions[0].setEnabled(bool(row and row["kind"] != "web"))
-        self.title.setText(row["title"] if row else "Select a file")
+        self.title.setText(row["title"] if row else item.text(0) if folder_selected else "")
         if row:
             linked = row["topic_title"] or row["coursework_title"] or "Subject only"
             detail = f"{SOURCE_LABELS[row['kind']]} · {linked}"
@@ -333,7 +338,7 @@ class MaterialsPage(QWidget):
         self.task = None
         self.render_rows()
 
-    def refresh(self,data,folders=()):
+    def refresh(self,data,folders=(), *, workspace=None):
         subjects, subject, self.topics, self.rows, self.coursework = data
         self.subject.blockSignals(True)
         self.subject.clear()
@@ -347,8 +352,10 @@ class MaterialsPage(QWidget):
         )
         self.folders.clear()
         self.first_subject.setVisible(not subjects)
+        self.first_subject.setText("Add your first subject" if workspace is not None else "Create workspace")
         self.root_hint.setText("Open a subject to find its PDFs." if subjects else
-                               "Add a subject to organize its PDFs.")
+                               "Add a subject to give your PDFs a home." if workspace is not None else
+                               "Create an academic year before adding subject PDFs.")
         self.folders.setVisible(bool(subjects))
         for key, name, _ in subjects:
             item = self.folders.add_card(key, name, "Open PDFs")
@@ -369,8 +376,8 @@ class MaterialsPage(QWidget):
             self.folder = None
         self.back_button.setVisible(self.folder is not None)
         self.back_button.setText(self.subject.currentText())
-        self.folder_controls[1].setVisible(self.folder is not None)
-        self.folder_controls[2].setVisible(self.folder is not None)
+        self.new_folder_button.setVisible(self.folder is None)
+        self.folder_actions.setVisible(self.folder is not None)
         breadcrumb = f"PDFs / {self.subject.currentText()}"
         if self.folder is not None:
             breadcrumb += f" / {names[self.folder]}"
@@ -404,6 +411,7 @@ class MaterialsPage(QWidget):
             matches += 1
             if selected and row["id"] == selected["id"]:
                 self.tree.setCurrentItem(item)
+        self.file_list.setVisible(matches > 0)
         task_title = dict(self.coursework).get(self.task)
         self.clear_task.setVisible(task_title is not None)
         if task_title:

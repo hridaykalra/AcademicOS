@@ -4,7 +4,7 @@ AcademicOS is an offline academic workspace. Keep each academic year's subjects,
 
 On Omarchy, open Apps with **Super + Alt + Space** and search for **AcademicOS** after installation.
 
-Use **+ Add** in the page header to create items. Switch academic years using the selector in the sidebar.
+Use the action beside the list you are working on. Add subjects from **Subjects**, upload PDFs inside a subject’s PDF folder, and add assignments next to the title field. Switch academic years using the selector in the sidebar.
 
 ## Install on Omarchy without root
 
