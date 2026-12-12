@@ -9,7 +9,7 @@ from uuid import uuid4
 from PySide6.QtCore import QProcess, QSize, QTimer, Qt, Signal
 from PySide6.QtWidgets import (
     QInputDialog, QMessageBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QHBoxLayout, QLabel,
-    QLineEdit, QListWidget, QListWidgetItem, QPlainTextEdit, QProgressBar, QPushButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
+    QLineEdit, QListWidget, QListWidgetItem, QPlainTextEdit, QProgressBar, QScrollArea, QPushButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
 from ..application.syllabus import (
@@ -264,15 +264,28 @@ class SyllabusPage(QWidget):
     def __init__(self):
         super().__init__()
         layout = QVBoxLayout(self)
-        shelf, shelf_layout = panel("Subjects")
+        self.last_subject = None
+        self.library, shelf_layout = panel()
         self.cards = QListWidget()
         self.cards.setObjectName("SubjectCards")
         self.cards.setAccessibleName("Subjects and syllabus coverage")
-        self.cards.currentItemChanged.connect(self.choose_subject)
+        self.cards.setViewMode(QListWidget.ViewMode.IconMode)
+        self.cards.setMovement(QListWidget.Movement.Static)
+        self.cards.setResizeMode(QListWidget.ResizeMode.Adjust)
+        self.cards.setWrapping(True)
+        self.cards.setWordWrap(True)
+        self.cards.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.cards.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.cards.itemClicked.connect(self.choose_subject)
+        self.cards.itemActivated.connect(self.choose_subject)
         shelf_layout.addWidget(self.cards)
         self.first_subject = button("Add your first subject", self.subject_requested.emit, primary=True)
         shelf_layout.addWidget(self.first_subject, 0, Qt.AlignmentFlag.AlignLeft)
-        layout.addWidget(shelf)
+        layout.addWidget(self.library)
+        self.library_space = QWidget()
+        layout.addWidget(self.library_space, 1)
+        self.back = button("‹ All subjects", lambda: self.subject_changed.emit(None))
+        layout.addWidget(self.back, 0, Qt.AlignmentFlag.AlignLeft)
         controls = QHBoxLayout()
         self.subject = QComboBox()
         self.subject.hide()
@@ -360,9 +373,20 @@ class SyllabusPage(QWidget):
         meter.setMaximumHeight(6)
         return meter
 
-    def choose_subject(self, item, _):
-        if item:
-            self.subject.setCurrentIndex(self.subject.findData(item.data(Qt.ItemDataRole.UserRole)))
+    def choose_subject(self, item):
+        self.subject_changed.emit(item.data(Qt.ItemDataRole.UserRole))
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.layout_cards()
+
+    def layout_cards(self):
+        width = max(1, self.cards.viewport().width() - 2)
+        columns = max(1, width // 255)
+        self.cards.setGridSize(QSize(width // columns, 88))
+        for index in range(self.cards.count()):
+            self.cards.item(index).setSizeHint(QSize(max(1, width // columns - 8), 80))
+        self.cards.setFixedHeight(88 * ((self.cards.count() + columns - 1) // columns) + 4)
 
     def add_unit(self):
         title, ok = QInputDialog.getText(self, "Add unit", "Unit name")
@@ -471,6 +495,11 @@ class SyllabusPage(QWidget):
         self.subject.blockSignals(False)
         self.import_button.setEnabled(self.subject.currentIndex() >= 0)
         self.paste_button.setEnabled(self.subject.currentIndex() >= 0)
+        if selection is not None:
+            self.last_subject = selection
+        self.library.setVisible(selection is None)
+        self.library_space.setVisible(selection is None)
+        self.back.setVisible(selection is not None)
         self.cards.blockSignals(True)
         self.cards.clear()
         for key, name, total, covered in coverages:
@@ -483,19 +512,31 @@ class SyllabusPage(QWidget):
             card_layout = QVBoxLayout(card)
             card_layout.setContentsMargins(9, 3, 9, 3)
             card_layout.setSpacing(2)
-            card_layout.addWidget(label(f"{name}  ·  {caption}", "SectionTitle"))
+            card.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            card_layout.addWidget(label(name, "SectionTitle"))
+            card_layout.addWidget(label(caption))
             if total:
                 card_layout.addWidget(self.progress_bar(covered, total, f"{name} syllabus coverage"))
             self.cards.addItem(item)
             self.cards.setItemWidget(item, card)
-            if key == selection:
+            if key == self.last_subject:
                 self.cards.setCurrentItem(item)
         self.cards.blockSignals(False)
-        self.cards.setFixedHeight(min(3, len(subjects)) * 47 + 4)
+        self.layout_cards()
+        QTimer.singleShot(0, self.layout_cards)
+        if selection is None and self.cards.currentItem():
+            self.cards.setFocus()
+            anchor = self.cards.currentItem()
+            scroll = self.parentWidget()
+            while scroll is not None and not isinstance(scroll, QScrollArea):
+                scroll = scroll.parentWidget()
+            if scroll is not None:
+                QTimer.singleShot(0, lambda: scroll.ensureWidgetVisible(self.cards.itemWidget(anchor))
+                                  if self.cards.currentItem() is anchor else None)
         self.cards.setVisible(bool(subjects))
         self.first_subject.setVisible(not subjects)
         self.subject_title.setText(self.subject.currentText())
-        for control in (self.summary, self.detail, self.paste_button, self.subject_tools):
+        for control in (self.summary, self.detail, self.subject_title, self.paste_button, self.subject_tools):
             control.setVisible(selection is not None)
         self.tree.blockSignals(True)
         self.tree.clear()

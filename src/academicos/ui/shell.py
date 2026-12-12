@@ -154,6 +154,7 @@ class Shell(QMainWindow):
         self.editor.subject_requested.connect(self.open_subject)
         self.navigation.currentChanged.connect(self.page_changed)
         self.navigation.period_changed.connect(self.switch_workspace)
+        self.navigation.list.itemClicked.connect(self.reopen_subject_library)
         self.reminder_timer = QTimer(self)
         self.reminder_timer.setSingleShot(True)
         self.reminder_timer.timeout.connect(self.check_coursework_reminders)
@@ -289,8 +290,14 @@ class Shell(QMainWindow):
         if ok:
             self.write(rename_workspace, (self.active_workspace, title), None)
 
+    def reopen_subject_library(self, item):
+        index = item.data(Qt.ItemDataRole.UserRole)
+        if self.navigation.widget(index) is self.syllabus and self.syllabus.subject.currentData() is not None:
+            self.load_syllabus(None)
+
     def switch_workspace(self, key, *, keep_focus=False):
-        if not keep_focus:
+        stay_in_subjects = self.navigation.currentWidget() is self.syllabus
+        if not keep_focus and not stay_in_subjects:
             self.navigate_without_loading(self.today)
 
         def selected(_, error):
@@ -547,7 +554,7 @@ class Shell(QMainWindow):
 
     def page_changed(self, index):
         if self.navigation.widget(index) is self.syllabus:
-            self.load_syllabus(self.syllabus.subject.currentData())
+            self.load_syllabus(None)
         elif self.navigation.widget(index) is self.focus:
             self.load_focus()
         elif self.navigation.widget(index) is self.plan:
@@ -574,7 +581,7 @@ class Shell(QMainWindow):
                     after(syllabus)
         database = self.workspace.database
         active = self.active_workspace
-        self.submit(lambda: (read_syllabus(database, subject, active_only=True),
+        self.submit(lambda: (read_syllabus(database, subject, active_only=True, exact=True),
                              subject_coverages(database, active)), loaded)
 
     def load_originals(self, subject):
@@ -701,11 +708,15 @@ class Shell(QMainWindow):
                         if not issue:
                             self.open_subject(result)
                     self.read_workspace(ready)
-                elif command is select_semester and self.navigation.currentWidget() is self.focus:
+                elif command is select_semester and self.navigation.currentWidget() in (self.focus, self.syllabus):
                     def ready(snapshot, issue):
                         self.show_workspace(snapshot, issue)
                         if not issue:
-                            self.load_focus()
+                            if self.navigation.currentWidget() is self.syllabus:
+                                self.syllabus.last_subject = None
+                                self.load_syllabus(None)
+                            else:
+                                self.load_focus()
                     self.read_workspace(ready)
                 elif command is rename_subject or command is archive_record:
                     def ready(snapshot, issue):

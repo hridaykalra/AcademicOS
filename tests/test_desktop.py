@@ -39,6 +39,17 @@ class DesktopTests(unittest.TestCase):
             QTest.qWait(10)
         self.assertTrue(condition())
 
+    def open_first_subject(self, shell):
+        shell.navigation.setCurrentWidget(shell.syllabus)
+        self.wait_for(shell.navigation.isEnabled)
+        self.assertIsNone(shell.syllabus.subject.currentData())
+        self.assertTrue(shell.syllabus.cards.isVisible())
+        card = shell.syllabus.cards.item(0)
+        position = shell.syllabus.cards.visualItemRect(card).center()
+        QTest.mouseClick(shell.syllabus.cards.viewport(), Qt.MouseButton.LeftButton, pos=position)
+        self.wait_for(lambda: shell.navigation.isEnabled() and shell.syllabus.subject.currentData() is not None)
+        self.assertFalse(shell.syllabus.cards.isVisible())
+
     def test_create_workspace_and_select_period(self):
         with TemporaryDirectory() as directory:
             profile = Path(directory)
@@ -75,7 +86,7 @@ class DesktopTests(unittest.TestCase):
                 page.select_button.click()
                 self.wait_for(lambda: shell.today.summary.text() == "Autumn")
                 self.assertIn("Autumn", shell.today.summary.text())
-                shell.navigation.setCurrentWidget(shell.syllabus)
+                self.open_first_subject(shell)
                 self.wait_for(shell.navigation.isEnabled)
                 shell.syllabus.import_button.click()
                 draft = shell.syllabus.findChild(OutlineDialog)
@@ -387,7 +398,7 @@ class DesktopTests(unittest.TestCase):
                     shell.today.remove_selected()
                 self.wait_for(lambda: shell.navigation.isEnabled() and len(read_tasks(database, first)[0]) == 2)
 
-                shell.navigation.setCurrentWidget(shell.syllabus)
+                self.open_first_subject(shell)
                 self.wait_for(shell.navigation.isEnabled)
                 self.assertIn("1 of 5", shell.syllabus.progress.text())
                 self.assertEqual(shell.syllabus.tree.topLevelItem(0).text(1), "1/2 · 50%")
@@ -455,7 +466,7 @@ class DesktopTests(unittest.TestCase):
                 self.wait_for(lambda: shell.navigation.compact)
                 self.assertFalse(shell.navigation.add_control.visibleRegion().isEmpty())
                 self.assertFalse(combo.visibleRegion().isEmpty())
-                shell.navigation.setCurrentWidget(shell.syllabus)
+                self.open_first_subject(shell)
                 self.wait_for(shell.navigation.isEnabled)
                 scroll = shell.navigation.stack.currentWidget()
                 scroll.ensureWidgetVisible(shell.syllabus.paste_button)
@@ -567,7 +578,7 @@ class DesktopTests(unittest.TestCase):
                 self.assertEqual(next(row["status"] for row in read_plan(database)[-1] if row["id"] == block["id"]),
                                  "fulfilled")
 
-                shell.navigation.setCurrentWidget(shell.syllabus)
+                self.open_first_subject(shell)
                 self.wait_for(shell.navigation.isEnabled)
                 topic = shell.syllabus.tree.topLevelItem(0).child(0)
                 topic_key = topic.data(0, Qt.ItemDataRole.UserRole)[0]
@@ -631,7 +642,7 @@ class DesktopTests(unittest.TestCase):
             shell.show()
             try:
                 self.wait_for(shell.navigation.isEnabled)
-                shell.navigation.setCurrentWidget(shell.syllabus)
+                self.open_first_subject(shell)
                 self.wait_for(lambda:shell.navigation.isEnabled() and shell.syllabus.tree.topLevelItemCount()==1)
                 self.assertFalse(shell.syllabus.paste_button.visibleRegion().isEmpty())
                 topic=shell.syllabus.tree.topLevelItem(0).child(0)
@@ -685,8 +696,9 @@ class DesktopTests(unittest.TestCase):
 
                 shell.resize(800,600)
                 self.wait_for(lambda:shell.navigation.compact)
-                for page, control in ((shell.syllabus,shell.syllabus.paste_button),
-                                      (shell.coursework,shell.coursework.add_button),
+                self.open_first_subject(shell)
+                self.assertFalse(shell.syllabus.paste_button.visibleRegion().isEmpty())
+                for page, control in ((shell.coursework,shell.coursework.add_button),
                                       (shell.timetable,shell.timetable.add_button),
 
                                       (shell.reports,shell.reports.refresh_button)):

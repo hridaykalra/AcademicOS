@@ -23,11 +23,11 @@ def workspace_subjects(db, active_only=False):
     )]
 
 
-def read_syllabus(database, subject=None, *, active_only=False):
+def read_syllabus(database, subject=None, *, active_only=False, exact=False):
     with closing(connect(database)) as db:
         subjects = workspace_subjects(db, active_only)
         if subjects and subject not in {item[0] for item in subjects}:
-            subject = subjects[0][0]
+            subject = None if exact else subjects[0][0]
         if not subjects:
             subject = None
         units = [tuple(row) for row in db.execute(
