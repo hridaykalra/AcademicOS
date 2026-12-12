@@ -218,6 +218,30 @@ MIGRATIONS = (
         "CREATE INDEX member_by_block ON plan_member(plan_block,study_plan)",
         "ALTER TABLE study_session ADD COLUMN plan_block INTEGER REFERENCES plan_block(id)",
     )),
+    Migration(7, (
+        """CREATE TABLE resource (
+            id INTEGER PRIMARY KEY, title TEXT NOT NULL CHECK (trim(title) <> ''),
+            kind TEXT NOT NULL CHECK (kind IN ('managed','path','web')), locator TEXT NOT NULL,
+            byte_count INTEGER CHECK (byte_count >= 0), digest TEXT, created_utc INTEGER NOT NULL,
+            CHECK ((kind='managed' AND digest=locator AND byte_count IS NOT NULL)
+                OR (kind<>'managed' AND digest IS NULL AND byte_count IS NULL))
+        )""",
+        """CREATE TABLE resource_link (
+            id INTEGER PRIMARY KEY, resource INTEGER NOT NULL REFERENCES resource(id),
+            subject INTEGER NOT NULL REFERENCES subject(id), topic INTEGER REFERENCES topic(id)
+        )""",
+        """CREATE UNIQUE INDEX distinct_resource_link
+            ON resource_link(resource,subject,coalesce(topic,0))""",
+        "CREATE INDEX links_by_subject ON resource_link(subject,topic)",
+        """CREATE TABLE tag (
+            id INTEGER PRIMARY KEY, label TEXT NOT NULL, normalised_label TEXT NOT NULL UNIQUE
+        )""",
+        """CREATE TABLE resource_tag (
+            resource INTEGER NOT NULL REFERENCES resource(id),
+            tag INTEGER NOT NULL REFERENCES tag(id), PRIMARY KEY (resource,tag)
+        )""",
+        "CREATE INDEX resources_by_tag ON resource_tag(tag)",
+    )),
 )
 
 

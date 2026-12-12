@@ -4,6 +4,7 @@ import unittest
 from unittest.mock import patch
 from zipfile import ZipFile
 
+from academicos.application.materials import material_target, read_materials, save_material
 from academicos.application.syllabus import (
     accept_outline, add_child, archive_node, edit_node, move_node, read_note,
     read_syllabus, save_note, set_coverage, topic_history,
@@ -141,6 +142,40 @@ class WorkspaceTests(unittest.TestCase):
                 activate_restore(self.profile, staged)
         self.assertEqual(active_database(self.profile), self.database)
         self.assertEqual(Workspace(self.database).snapshot(), before)
+
+    def test_managed_materials_deduplicate_and_restore_across_profiles(self):
+        self.populate()
+        subject = self.workspace.snapshot()[0]["subject"][0].id
+        text = self.profile / "lecture.txt"
+        text.write_text("Properties of light")
+        write = self.workspace.write
+        for title in ("Lecture","Duplicate reference"):
+            write(save_material,self.profile,None,subject,None,title,"managed",str(text),"Optics, optICS")
+        materials = read_materials(self.database,subject,"optics")[-1]
+        self.assertEqual(len(materials),2)
+        self.assertEqual(len(list((self.profile / "blobs").iterdir())),1)
+        archive = self.profile / "materials.zip"
+        export_profile(self.database,archive)
+        other = self.profile / "other"
+        other.mkdir()
+        staged = other / "staged.sqlite3"
+        self.assertEqual(stage_restore(archive,staged)["managed_files"],1)
+        database = activate_restore(other,staged)
+        row = read_materials(database,subject)[-1][0]
+        self.assertEqual(material_target(other,row).read_text(),"Properties of light")
+
+    def test_materials_reject_bad_schemes_and_report_missing_paths(self):
+        self.populate()
+        subject = self.workspace.snapshot()[0]["subject"][0].id
+        write = self.workspace.write
+        with self.assertRaisesRegex(ValueError,"HTTP or HTTPS"):
+            write(save_material,self.profile,None,subject,None,"Unsafe","web","file:///tmp/other","")
+        text = self.profile / "reference.txt"
+        text.write_text("Notes")
+        write(save_material,self.profile,None,subject,None,"Reference","path",str(text),"")
+        text.unlink()
+        with self.assertRaisesRegex(ValueError,"missing"):
+            material_target(self.profile,read_materials(self.database,subject)[-1][0])
 
     def test_unexpected_archive_member_never_changes_current_profile(self):
         archive = self.profile / "untrusted.zip"

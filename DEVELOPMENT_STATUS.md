@@ -8,9 +8,11 @@
 - Revision ladder, manual requests, repeated-difficulty reasons, historical replay after corrections and a Today queue.
 - Whole or selected-scope exams, recurring availability and calendar exceptions, deterministic 14-day plan previews, pinning and moves, shortfalls, missed-block catch-up and direct start from a planned block.
 
+- Materials with subject and topic links, search, tags, referenced files and deduplicated managed attachments. Portable backups include managed copies.
+
 ## Verified
 
-- 28 automated tests include a Qt workflow through syllabus import and coverage, FocusForge outcome entry and the exam preview, along with database integration tests for stale plans, misses, pins and planned-session completion.
+- 30 automated tests include a Qt workflow through syllabus import and coverage, FocusForge outcome entry and the exam preview, along with database integration tests for stale plans, misses, pins and planned-session completion.
 - The integrated build reached window shown in 580 ms in a single Wayland smoke test. An earlier foundation sample measured 63,489 KiB PSS and no measurable CPU use over five idle seconds.
 - The pure planner generated a 14-day preview for 500 synthetic leaves in roughly 0.20 s in a single sample. The database and UI were outside that measurement.
 - The integrated Arch package was rebuilt with dependency checks enabled. The updated per-user Omarchy launcher passed a Wayland smoke test. Clean installation and upgrades through pacman remain release checks.

@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
+from ..application.materials import read_materials
 from ..application.revisions import backfill, calendar_zone, read_revisions
 from ..application.plans import expire_blocks, make_preview, next_block_expiry, read_plan, next_study_block
 from ..application.study import Sample, read_study, recover, start
@@ -22,6 +23,7 @@ from ..application.syllabus import read_note, read_syllabus, topic_history
 from ..application.workspace import Workspace
 from ..storage.backup import activate_restore, export_profile, stage_restore
 from .focus import FocusPage
+from .materials import MaterialsPage
 from .plans import PlanPage, stamp
 from .syllabus import SyllabusPage
 from .workspace import WorkspacePage
@@ -94,6 +96,10 @@ class Shell(QMainWindow):
         self.plan.preview_requested.connect(self.preview_plan)
         self.plan.start_requested.connect(self.start_plan_block)
         self.tabs.addTab(self.plan, "Plan")
+        self.materials = MaterialsPage(profile)
+        self.materials.load_requested.connect(self.load_materials)
+        self.materials.write_requested.connect(self.write)
+        self.tabs.addTab(self.materials,"Materials")
         self.tabs.currentChanged.connect(self.page_changed)
         self.plan_timer = QTimer(self)
         self.plan_timer.setSingleShot(True)
@@ -184,6 +190,14 @@ class Shell(QMainWindow):
                 self.load_focus()
         self.submit(lambda: self.workspace.write(command, *args), done)
 
+    def load_materials(self,subject,search):
+        def loaded(data,error):
+            if error:
+                self.statusBar().showMessage(error)
+            else:
+                self.materials.refresh(data)
+        self.submit(lambda:read_materials(self.workspace.database,subject,search),loaded)
+
     def page_changed(self, index):
         if self.tabs.widget(index) is self.syllabus:
             self.load_syllabus(self.syllabus.subject.currentData())
@@ -191,6 +205,8 @@ class Shell(QMainWindow):
             self.load_focus()
         elif self.tabs.widget(index) is self.plan:
             self.load_plan()
+        elif self.tabs.widget(index) is self.materials:
+            self.materials.load()
         elif index == 0:
             self.read_workspace()
 
@@ -305,6 +321,8 @@ class Shell(QMainWindow):
                     self.load_focus()
                 elif self.tabs.currentWidget() is self.plan:
                     self.load_plan()
+                elif self.tabs.currentWidget() is self.materials:
+                    self.materials.load()
                 else:
                     self.read_workspace()
         self.submit(lambda: self.workspace.write(command, *args), done)
@@ -340,6 +358,8 @@ class Shell(QMainWindow):
             summary = (f"{counts['course']} programmes, {counts['academic_year']} academic years, "
                        f"{counts['semester']} teaching periods, {counts['subject']} subjects, "
                        f"{counts['unit']} units and {counts['topic']} topic records.")
+            summary += (f"\n{counts['managed_files']} managed files and "
+                        f"{counts['external_references']} external file references.")
             confirmed = QMessageBox.question(
                 self, "Replace active workspace?",
                 f"This backup contains {summary}\n\n"

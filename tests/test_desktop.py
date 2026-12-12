@@ -13,6 +13,7 @@ from PySide6.QtWidgets import QApplication, QDialogButtonBox
 
 from academicos.storage.database import initialize
 from academicos.ui.focus import OutcomeDialog
+from academicos.ui.materials import MaterialDialog
 from academicos.ui.plans import ExamDialog
 from academicos.ui.shell import Shell
 from academicos.ui.syllabus import OutlineDialog
@@ -105,6 +106,18 @@ class DesktopTests(unittest.TestCase):
                 shell.plan.preview_requested.emit(shell.plan.semester, 25)
                 self.wait_for(lambda: shell.plan.preview is not None)
                 self.assertIn("minutes unscheduled", shell.plan.message.text())
+                shell.tabs.setCurrentWidget(shell.materials)
+                self.wait_for(shell.materials.buttons[0].isEnabled)
+                shell.materials.buttons[0].click()
+                material = shell.materials.findChild(MaterialDialog)
+                material.title.setText("Lab reference")
+                material.kind.setCurrentIndex(material.kind.findData("web"))
+                material.locator.setText("https://example.org/optics")
+                material.findChild(QDialogButtonBox).button(
+                    QDialogButtonBox.StandardButton.Save
+                ).click()
+                self.wait_for(lambda: shell.materials.tree.topLevelItemCount() == 1)
+
 
 
             finally:
