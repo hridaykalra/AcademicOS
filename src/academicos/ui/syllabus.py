@@ -6,14 +6,18 @@ import sys
 from pathlib import Path
 from uuid import uuid4
 
-from PySide6.QtCore import QProcess, QSignalBlocker, QTimer, Qt, Signal
+from PySide6.QtCore import QPoint, QPointF, QRect, QProcess, QTimer, Qt, Signal
+from PySide6.QtGui import (
+    QColor, QFontMetrics, QKeySequence, QTextCharFormat, QTextCursor, QTextDocument, QTextLayout,
+)
 from PySide6.QtWidgets import (
-    QInputDialog, QMessageBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QHBoxLayout, QLabel,
-    QLineEdit, QPlainTextEdit, QProgressBar, QScrollArea, QPushButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
+    QApplication, QInputDialog, QMessageBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QHBoxLayout, QLabel,
+    QLineEdit, QMenu, QPlainTextEdit, QProgressBar, QScrollArea, QPushButton, QStyle, QStyledItemDelegate, QStyleOptionViewItem,
+    QAbstractItemView, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
 from ..application.syllabus import (
-    accept_outline, add_child, append_unit_topics, archive_node, edit_node, move_node, save_note, set_coverage, split_topic,
+    accept_outline, add_child, append_unit_topics, archive_node, edit_node, move_node, save_note, set_topic_highlights, split_topic,
 )
 from ..application.revisions import request_review
 from ..application.workspace import archive_record, rename_subject
@@ -24,6 +28,7 @@ from .panels import ResponsiveSplit, SubjectCards, actions_menu, button, install
 
 
 COVERAGE = {"pending": "Not started", "active": "Studying", "covered": "Covered"}
+HIGHLIGHT_RANGES = Qt.ItemDataRole.UserRole + 2
 
 
 class OutlineDialog(QDialog):
@@ -384,6 +389,170 @@ class PasteSyllabusDialog(QDialog):
         self.accept()
 
 
+class SyllabusTextDelegate(QStyledItemDelegate):
+    def text_layout(self, option, index):
+        font = option.font
+        if not index.parent().isValid():
+            font.setBold(True)
+        rect = option.rect.adjusted(4, 0, -4, 0)
+        title = QFontMetrics(font).elidedText(index.data(), Qt.TextElideMode.ElideRight, rect.width())
+        layout = QTextLayout(title, font)
+        layout.beginLayout()
+        line = layout.createLine()
+        layout.endLayout()
+        return layout, line, rect
+
+    def paint(self, painter, option, index):
+        tree = self.parent()
+        item = tree.itemFromIndex(index)
+        layout, line, rect = self.text_layout(option, index)
+        base = QStyleOptionViewItem(option)
+        self.initStyleOption(base, index)
+        base.text = ""
+        span = tree.text_selection.get(item)
+        if tree.text_selection:
+            base.state &= ~QStyle.StateFlag.State_Selected
+        tree.style().drawControl(QStyle.ControlElement.CE_ItemViewItem, base, painter, tree)
+        if not line.isValid():
+            return
+        formats = [self.selection_format(start, min(end, line.textLength()) - start, QApplication.instance().property("syllabusMarker") or "gold",
+                                         QApplication.instance().property("markerInk") or "black")
+                   for start, end in item.data(0, HIGHLIGHT_RANGES) or () if start < line.textLength()]
+        if span:
+            formats.append(self.selection_format(span[0], span[1] - span[0], option.palette.highlight().color(),
+                                                 option.palette.highlightedText().color()))
+        painter.save()
+        painter.setClipRect(rect)
+        painter.setPen(option.palette.text().color())
+        layout.draw(painter, QPointF(rect.x(), rect.y() + (rect.height() - line.height()) / 2), formats)
+        painter.restore()
+
+    @staticmethod
+    def selection_format(start, length, background, foreground):
+        selection = QTextLayout.FormatRange()
+        selection.start = start
+        selection.length = length
+        style = QTextCharFormat()
+        style.setBackground(QColor(background))
+        style.setForeground(QColor(foreground))
+        selection.format = style
+        return selection
+
+
+class SyllabusTree(QTreeWidget):
+    text_selected = Signal(QPoint)
+
+    def __init__(self):
+        super().__init__()
+        self.text_selection = {}
+        self.anchor = None
+        self.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.setItemDelegate(SyllabusTextDelegate(self))
+        self.viewport().setCursor(Qt.CursorShape.IBeamCursor)
+
+    def text_at(self, position):
+        item = self.itemAt(position)
+        if item is None:
+            return None
+        index = self.indexFromItem(item)
+        rect = self.visualRect(index)
+        if position.x() < rect.left():
+            return None
+        option = QStyleOptionViewItem()
+        self.initViewItemOption(option)
+        option.rect = rect
+        layout, line, rect = self.itemDelegate().text_layout(option, index)
+        x = position.x() - rect.left()
+        if not line.isValid():
+            return item, 0
+        visible_length = line.textLength() - int(layout.text() != item.text(0))
+        return item, min(visible_length, line.xToCursor(x))
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.text_selection.clear()
+            self.viewport().update()
+            if event.modifiers() == Qt.KeyboardModifier.NoModifier:
+                self.anchor = self.text_at(event.position().toPoint())
+        super().mousePressEvent(event)
+
+    def update_text_selection(self, position):
+        target = self.text_at(position)
+        if self.anchor is None or target is None:
+            return
+        start, end = self.anchor, target
+        if (self.visualItemRect(start[0]).top(), start[1]) > (self.visualItemRect(end[0]).top(), end[1]):
+            start, end = end, start
+        item = start[0]
+        self.text_selection.clear()
+        while item is not None:
+            first = start[1] if item is start[0] else 0
+            last = end[1] if item is end[0] else len(item.text(0).encode("utf-16-le")) // 2
+            if last > first:
+                self.text_selection[item] = first, last
+            if item is end[0]:
+                break
+            item = self.itemBelow(item)
+        self.viewport().update()
+
+    def mouseMoveEvent(self, event):
+        if self.anchor is not None and event.buttons() & Qt.MouseButton.LeftButton:
+            position = event.position().toPoint()
+            bar = self.verticalScrollBar()
+            if position.y() < 0 or position.y() >= self.viewport().height():
+                bar.setValue(bar.value() + (-1 if position.y() < 0 else 1))
+                position.setY(0 if position.y() < 0 else self.viewport().height() - 1)
+            self.update_text_selection(position)
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseDoubleClickEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            hit = self.text_at(event.position().toPoint())
+            if hit is not None:
+                item, offset = hit
+                topic = item.data(0, Qt.ItemDataRole.UserRole)
+                if topic and topic[2]:
+                    document = QTextDocument(item.text(0))
+                    cursor = QTextCursor(document)
+                    cursor.setPosition(offset)
+                    cursor.select(QTextCursor.SelectionType.WordUnderCursor)
+                    if cursor.hasSelection():
+                        self.anchor = None
+                        self.text_selection = {item: (cursor.selectionStart(), cursor.selectionEnd())}
+                        self.viewport().update()
+                        return
+        super().mouseDoubleClickEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton and self.anchor is not None:
+            self.update_text_selection(event.position().toPoint())
+            self.anchor = None
+        super().mouseReleaseEvent(event)
+        if event.button() == Qt.MouseButton.LeftButton and self.text_selection:
+            self.text_selected.emit(event.globalPosition().toPoint())
+
+    def keyPressEvent(self, event):
+        if event.matches(QKeySequence.StandardKey.Copy) and (self.text_selection or self.selectedItems()):
+            self.copy_selection()
+            return
+        if self.text_selection and event.key() in (
+            Qt.Key.Key_Up, Qt.Key.Key_Down, Qt.Key.Key_Left, Qt.Key.Key_Right, Qt.Key.Key_Escape,
+        ):
+            self.text_selection.clear()
+            self.viewport().update()
+        super().keyPressEvent(event)
+
+    def copy_selection(self):
+        if self.text_selection:
+            parts = [item.text(0).encode("utf-16-le")[2 * start:2 * end].decode("utf-16-le", errors="ignore")
+                     for item, (start, end) in self.text_selection.items()]
+        else:
+            parts = [item.text(0) for item in self.selectedItems()]
+        if parts:
+            QApplication.clipboard().setText("\n".join(parts))
+
+
 class SyllabusPage(QWidget):
     subject_changed = Signal(object)
     write_requested = Signal(object, object, object)
@@ -473,10 +642,20 @@ class SyllabusPage(QWidget):
         layout.addWidget(summary)
 
         outline, outline_layout = panel("Syllabus")
-        self.tree = prepare_table(QTreeWidget(), ["Unit or topic", "Covered / progress"], [164], hierarchy=True)
+        self.tree = prepare_table(SyllabusTree(), ["Unit or topic"], [], hierarchy=True)
+        self.tree.setHeaderHidden(True)
         self.tree.setAccessibleName("Syllabus hierarchy")
         self.tree.currentItemChanged.connect(self.sync_actions)
-        self.tree.itemChanged.connect(self.toggle_covered)
+        self.tree.text_selected.connect(self.show_topic_menu)
+        self.tree.itemSelectionChanged.connect(self.sync_highlight_actions)
+        self.topic_menu = QMenu(self.tree)
+        self.topic_menu.setAccessibleName("Selected topic actions")
+        self.highlight_action = self.topic_menu.addAction("Highlight", lambda: self.apply_highlight(True))
+        self.unhighlight_action = self.topic_menu.addAction("Remove highlight", lambda: self.apply_highlight(False))
+        self.topic_menu.addSeparator()
+        self.topic_menu.addAction("Copy", self.tree.copy_selection)
+        self.today_action = self.topic_menu.addAction("Add to Today", self.add_selection_to_today)
+        self.focus_action = self.topic_menu.addAction("Open in FocusForge", self.focus_selection)
         outline_layout.addWidget(self.tree, 1)
 
         details, detail_layout = panel("Syllabus actions")
@@ -484,13 +663,6 @@ class SyllabusPage(QWidget):
         self.selection_hint = label("Select a topic to add it to Today.")
         detail_layout.addWidget(self.selection_title)
         detail_layout.addWidget(self.selection_hint)
-        self.coverage = QComboBox()
-        self.coverage.setAccessibleName("Topic coverage")
-        for key, title in COVERAGE.items():
-            self.coverage.addItem(title, key)
-        self.coverage.hide()
-        self.change = button("&Save coverage", self.record, primary=True)
-        self.coverage.currentIndexChanged.connect(self.update_coverage_button)
         self.review = button("Request &review", self.request_review)
         self.history = button("View topic &history", self.open_history)
         self.more, self.editing = actions_menu(self, (
@@ -504,7 +676,8 @@ class SyllabusPage(QWidget):
             ("Paste topics into unit…", self.paste_unit_topics),
             ("Open in FocusForge", self.open_topic_focus),
         ), "Entry actions")
-        for control in (self.change, self.review, self.history, self.import_button):
+        self.highlight_entry = self.more.menu().addAction("Highlight", self.toggle_highlight)
+        for control in (self.review, self.history, self.import_button):
             control.setParent(self)
             control.hide()
         install_row_actions(self.tree, self.more.menu(),
@@ -582,21 +755,54 @@ class SyllabusPage(QWidget):
         dialog.finished.connect(dialog.deleteLater)
         dialog.open()
 
-    def toggle_covered(self, item, column):
-        entry = item.data(0, Qt.ItemDataRole.UserRole)
-        if column == 1 and entry and entry[2]:
-            state = "covered" if item.checkState(1) == Qt.CheckState.Checked else "pending"
-            def saved(_, error):
-                if error:
-                    with QSignalBlocker(self.tree):
-                        item.setCheckState(1, Qt.CheckState.Checked if entry[1] == "covered"
-                                           else Qt.CheckState.Unchecked)
-                    self.coverage_feedback.setText(error)
-                    self.coverage_feedback.show()
-                else:
-                    self.coverage_feedback.hide()
+    def topic_selection(self):
+        items = self.tree.text_selection or self.tree.selectedItems()
+        for item in items:
+            topic = item.data(0, Qt.ItemDataRole.UserRole)
+            if topic and topic[2]:
+                span = self.tree.text_selection.get(item)
+                if span is None:
+                    span = (0, len(item.text(0).encode("utf-16-le")) // 2)
+                yield item, topic, span
 
-            self.write_requested.emit(set_coverage, (entry[0], state, uuid4().hex), saved)
+    def highlighted_topics(self):
+        return [topic for _, topic, _ in self.topic_selection()]
+
+    def sync_highlight_actions(self):
+        selected = list(self.topic_selection())
+        can_add = can_remove = False
+        for item, _, (start, end) in selected:
+            ranges = item.data(0, HIGHLIGHT_RANGES) or ()
+            can_add |= not any(left <= start and end <= right for left, right in ranges)
+            can_remove |= any(left < end and start < right for left, right in ranges)
+        self.highlight_action.setVisible(can_add)
+        self.unhighlight_action.setVisible(can_remove)
+        self.highlight_entry.setVisible(bool(selected))
+        self.highlight_entry.setText("Highlight" if can_add else "Remove highlight")
+
+    def show_topic_menu(self, cursor):
+        self.sync_highlight_actions()
+        topics = self.highlighted_topics()
+        single = len(topics) == 1
+        self.today_action.setVisible(single)
+        self.focus_action.setVisible(single)
+        self.topic_menu.ensurePolished()
+        self.topic_menu.popup(cursor - QPoint(0, self.topic_menu.sizeHint().height() + 8))
+
+    def toggle_highlight(self):
+        self.sync_highlight_actions()
+        self.apply_highlight(self.highlight_action.isVisible())
+
+    def apply_highlight(self, highlighted):
+        selections = [(topic[0], start, end) for _, topic, (start, end) in self.topic_selection()]
+        if not selections:
+            return
+
+        def saved(_, error):
+            self.coverage_feedback.setText(error or "")
+            self.coverage_feedback.setVisible(bool(error))
+
+        self.write_requested.emit(set_topic_highlights, (selections, highlighted, uuid4().hex), saved)
 
     def node(self):
         item = self.tree.currentItem()
@@ -660,13 +866,15 @@ class SyllabusPage(QWidget):
         if ok:
             self.write_requested.emit(save_note, (self.subject.currentData(), topic, text), None)
 
-    def refresh(self, data, coverages=(), *, workspace=None):
+    def refresh(self, data, coverages=(), *, workspace=None, highlights=None):
         subjects, selection, units, topics = data
+        highlights = highlights or {}
         if workspace != self.library_workspace:
             self.library_workspace = workspace
             self.last_subject = None
             self.subject_search.clear()
         same_subject = selection == self.subject.currentData()
+        scroll_position = self.tree.verticalScrollBar().value()
         if not same_subject:
             self.coverage_feedback.hide()
         previous = self.node() if same_subject else None
@@ -694,17 +902,26 @@ class SyllabusPage(QWidget):
         self.library.setVisible(selection is None)
         self.library_space.setVisible(selection is None)
         self.back.setVisible(selection is not None)
-        self.cards.blockSignals(True)
-        self.cards.clear()
-        for key, name, total, covered in coverages:
-            caption = f"{covered} of {total} topics covered · {round(covered * 100 / total)}%" if total else "Add syllabus"
-            meter = self.progress_bar(covered, total, f"{name} syllabus coverage") if total else None
-            item = self.cards.add_card(key, name, caption, meter)
-            if key == self.last_subject:
-                self.cards.setCurrentItem(item)
-        self.cards.blockSignals(False)
-        self.cards.fit()
-        QTimer.singleShot(0, self.cards.fit)
+        signature = (workspace, tuple(coverages))
+        if getattr(self, "_library_signature", None) != signature:
+            self._library_signature = signature
+            self.cards.blockSignals(True)
+            self.cards.clear()
+            for key, name, total, covered in coverages:
+                caption = f"{covered} of {total} topics covered · {round(covered * 100 / total)}%" if total else "Add syllabus"
+                meter = self.progress_bar(covered, total, f"{name} syllabus coverage") if total else None
+                item = self.cards.add_card(key, name, caption, meter)
+                if key == self.last_subject:
+                    self.cards.setCurrentItem(item)
+            self.cards.blockSignals(False)
+            self.filter_subjects(self.subject_search.text())
+            QTimer.singleShot(0, self.cards.fit)
+        elif selection is not None:
+            for i in range(self.cards.count()):
+                item = self.cards.item(i)
+                if item.data(Qt.ItemDataRole.UserRole) == selection:
+                    self.cards.setCurrentItem(item)
+                    break
         if selection is None and self.cards.currentItem():
             self.cards.setFocus()
             anchor = self.cards.currentItem()
@@ -715,7 +932,6 @@ class SyllabusPage(QWidget):
                 QTimer.singleShot(0, lambda: scroll.ensureWidgetVisible(self.cards.itemWidget(anchor))
                                   if self.cards.currentItem() is anchor else None)
         self.subject_search.setVisible(bool(subjects))
-        self.filter_subjects(self.subject_search.text())
         self.first_subject.setText("Add subject" if subjects else
                                    "Add your first subject" if workspace is not None else "Create workspace")
         self.library_hint.setText("Choose a subject to open its syllabus." if subjects else
@@ -728,12 +944,12 @@ class SyllabusPage(QWidget):
         self.detail.setVisible(selection is not None and bool(units))
         self.empty_syllabus.setVisible(selection is not None and not units)
         self.tree.blockSignals(True)
+        self.tree.text_selection.clear()
         self.tree.clear()
         unit_items = {}
         topic_items = {}
         containers = {parent for _, _, parent, _, _ in topics if parent is not None}
         covered = total = 0
-        unit_counts = {key: [0, 0] for key, _ in units}
         for key, title in units:
             item = QTreeWidgetItem([title])
             item.setToolTip(0, title)
@@ -742,21 +958,18 @@ class SyllabusPage(QWidget):
             unit_items[key] = item
         for key, unit, parent, title, coverage in topics:
             leaf = key not in containers
-            item = QTreeWidgetItem([title, COVERAGE[coverage] if leaf else ""])
+            item = QTreeWidgetItem([title])
             item.setToolTip(0, title)
             item.setData(0, Qt.ItemDataRole.UserRole, (key, coverage, leaf))
+            if key in highlights:
+                item.setData(0, HIGHLIGHT_RANGES, highlights[key])
             item.setData(0, Qt.ItemDataRole.UserRole + 1, ("topic", key))
             (topic_items[parent] if parent is not None else unit_items[unit]).addChild(item)
             topic_items[key] = item
             if leaf:
-                item.setCheckState(1, Qt.CheckState.Checked if coverage == "covered" else Qt.CheckState.Unchecked)
                 total += 1
                 covered += coverage == "covered"
-                unit_counts[unit][0] += coverage == "covered"
-                unit_counts[unit][1] += 1
         for key, item in unit_items.items():
-            done, count = unit_counts[key]
-            item.setText(1, f"{done}/{count} · {round(done * 100 / count)}%" if count else "No topics")
             node = ("unit", key)
             if same_subject and node in previous_units:
                 item.setExpanded(node in expanded)
@@ -771,6 +984,8 @@ class SyllabusPage(QWidget):
             items = unit_items if previous[0] == "unit" else topic_items
             if previous[1] in items:
                 self.tree.setCurrentItem(items[previous[1]])
+        if same_subject:
+            self.tree.verticalScrollBar().setValue(scroll_position)
         if self.subject.currentIndex() < 0:
             self.progress.setText("Add a subject in Workspace to start its syllabus.")
         else:
@@ -803,8 +1018,8 @@ class SyllabusPage(QWidget):
         self.more.setEnabled(node is not None)
         self.history.setEnabled(topic is not None)
         leaf = bool(topic and topic[2])
-        for control in (self.change, self.coverage, self.review):
-            control.setEnabled(leaf)
+        self.review.setEnabled(leaf)
+        self.sync_highlight_actions()
         self.selection_title.setText(item.text(0) if item else "Choose a syllabus entry")
         self.editing[-2].setVisible(bool(node and node[0] == "unit"))
         for action in (self.editing[-3], self.editing[-1]):
@@ -814,14 +1029,19 @@ class SyllabusPage(QWidget):
         self.study_topic.setVisible(leaf)
         self.more.setVisible(node is not None)
         self.selection_hint.setText(
-            "Use the Covered checkbox in the syllabus." if leaf else
+            "Select syllabus text to highlight the topics it touches." if leaf else
             "Paste topics into this unit or add one from Entry actions." if node and node[0] == "unit" else
             "Coverage counts the subtopics in this group." if item else
-            "Choose a topic to add it to Today."
+            "Drag across syllabus text to highlight topics."
         )
-        if topic:
-            self.coverage.setCurrentIndex(self.coverage.findData(topic[1]))
-        self.update_coverage_button()
+
+    def add_selection_to_today(self):
+        if len(topics := self.highlighted_topics()) == 1:
+            self.topic_requested.emit(topics[0][0])
+
+    def focus_selection(self):
+        if len(topics := self.highlighted_topics()) == 1:
+            self.focus_requested.emit(self.subject.currentData(), topics[0][0])
 
     def add_selected_topic(self):
         if (topic := self.selected()) and topic[2]:
@@ -831,15 +1051,6 @@ class SyllabusPage(QWidget):
         topic = self.selected()
         if topic and topic[2]:
             self.focus_requested.emit(self.subject.currentData(), topic[0])
-
-    def update_coverage_button(self,*_):
-        topic=self.selected()
-        self.change.setEnabled(bool(topic and topic[2] and self.coverage.currentData()!=topic[1]))
-
-    def record(self):
-        self.write_requested.emit(set_coverage,
-                                  (self.selected()[0], self.coverage.currentData(), uuid4().hex),
-                                  None)
 
     def request_review(self):
         self.write_requested.emit(request_review, (self.selected()[0], uuid4().hex), None)

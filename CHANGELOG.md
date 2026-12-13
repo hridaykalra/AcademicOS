@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.13.0
+
+- Open the AcademicOS menu to preview themes, tune appearance, arrange Today, or edit keyboard shortcuts. Save your choices or cancel to restore the previous appearance.
+- Follow the system or Omarchy palette, import Base16 schemes, and share custom palettes as JSON.
+- Use Zen mode or an icon sidebar, restore window geometry, and reuse subject library cards during syllabus edits.
+
+## 0.12.3 development build
+
+- Save highlights for the exact text selected, including individual words and selections across topic lines. Remove a selected portion while keeping the remaining highlights.
+- Keep existing syllabus coverage when upgrading. Older highlights were stored as topic coverage, so exact word ranges begin with this version.
+
+## 0.12.2 development build
+
+- Drag across syllabus text to highlight or remove highlights from multiple topics. Use Ctrl-click and Entry actions to highlight nonadjacent topics.
+- Keep the overall coverage summary above the syllabus and remove the progress column from individual rows.
+
+## 0.12.1 development build
+
+- Select a syllabus topic to open Highlight, Add to Today, and FocusForge actions. A highlight counts toward syllabus coverage and can be removed from the same menu.
+- Keep the current screen visually steady while loading and saving.
+
 ## 0.12.0 development build
 
 - Manage workspaces beside the year selector on every page. Switching years in FocusForge keeps the session location visible.

@@ -1,5 +1,7 @@
 """Main window, serialized background operations and navigation."""
 
+from copy import deepcopy
+from dataclasses import asdict, replace
 from collections import Counter
 from functools import partial
 from concurrent.futures import ThreadPoolExecutor
@@ -12,9 +14,10 @@ from time import time
 from uuid import uuid4
 from zipfile import BadZipFile
 
-from PySide6.QtCore import QProcess, QTimer, Qt, Signal
+from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtCore import QFileSystemWatcher, QSettings, QEvent, QProcess, QTimer, Qt, Signal
 from PySide6.QtWidgets import (
-    QFileDialog, QInputDialog, QMainWindow, QMessageBox, QPushButton,
+    QApplication, QFileDialog, QInputDialog, QMainWindow, QMessageBox, QPushButton, QWidget,
 )
 
 from ..adapters.ical import render_calendar, write_calendar
@@ -27,12 +30,15 @@ from ..application.revisions import backfill
 from ..application.plans import expire_blocks, make_preview, next_block_expiry, next_study_block, read_plan
 from ..application.study import Sample, current_focus, read_study, recover, start
 from ..application.syllabus import (
-    read_note, read_original_pastes, read_syllabus, subject_coverages, topic_history, workspace_coverage,
+    read_note, read_original_pastes, read_syllabus, read_topic_highlights, subject_coverages, topic_history, workspace_coverage,
 )
 from ..application.tasks import add_topic_task, change_task_state, delete_task, local_day, read_tasks, save_task, task_choices
 from ..application.timetable import read_timetable
 from ..application.workspace import Workspace, archive_record, create_workspace, rename_subject, rename_workspace, save_record, select_semester
 from ..storage.backup import activate_restore, export_profile, stage_restore
+from .preferences import OMARCHY, SYSTEM, SHORTCUTS, omarchy_theme_file, read_preferences, write_json
+from .settings import SettingsDialog
+from .theme import apply_theme
 from .assignments import AssignmentsPage
 from .backup import BackupPage
 from .coursework import CourseworkPage
@@ -53,6 +59,9 @@ class Shell(QMainWindow):
     def __init__(self, profile, database):
         super().__init__()
         self.profile = profile
+        self.settings_path = Path(profile) / "appearance.json"
+        initial = read_preferences(self.settings_path)
+        apply_theme(QApplication.instance(), initial)
         self.closing_session = False
         self.active_workspace = None
         self.active_subjects = []
@@ -66,6 +75,7 @@ class Shell(QMainWindow):
 
         self.navigation = Navigation()
         self.setCentralWidget(self.navigation)
+        QApplication.instance().installEventFilter(self)
         self.today = TodayPage()
         self.editor = WorkspacePage()
         self.editor.write_requested.connect(self.write)
@@ -159,7 +169,101 @@ class Shell(QMainWindow):
         self.date_timer.setInterval(30_000)
         self.date_timer.timeout.connect(self.refresh_calendar_day)
         self.date_timer.start()
+        self.geometry_store = QSettings(str(Path(profile) / "window.ini"), QSettings.Format.IniFormat)
+        geometry = self.geometry_store.value("geometry")
+        if geometry:
+            self.restoreGeometry(geometry)
+        self.preferences = None
+        self.shortcuts = {}
+        self.expanded_mode = "Expanded"
+        self.navigation.settings_requested.connect(self.open_settings)
+        self.navigation.zen_requested.connect(partial(self.run_shortcut, "zen"))
+        self.theme_files = QFileSystemWatcher(self)
+        self.theme_refresh = QTimer(self, singleShot=True, interval=120)
+        self.theme_refresh.timeout.connect(self.refresh_external_theme)
+        self.theme_files.fileChanged.connect(lambda _: self.theme_refresh.start())
+        self.theme_files.directoryChanged.connect(lambda _: self.theme_refresh.start())
+        QApplication.instance().styleHints().colorSchemeChanged.connect(self.system_theme_changed)
+        self.apply_preferences(initial, styled=True)
         self.read_workspace()
+
+    def watch_theme(self):
+        path = omarchy_theme_file()
+        wanted = {str(p) for p in (path, path.parent, path.parent.parent)
+                  if p.exists()} if self.preferences.theme == OMARCHY else set()
+        current = set(self.theme_files.files() + self.theme_files.directories())
+        if current - wanted:
+            self.theme_files.removePaths(sorted(current - wanted))
+        if wanted - current:
+            self.theme_files.addPaths(sorted(wanted - current))
+
+    def system_theme_changed(self, *_):
+        if self.preferences and self.preferences.theme in (SYSTEM, OMARCHY):
+            self.theme_refresh.start()
+
+    def refresh_external_theme(self):
+        self.apply_preferences(self.preferences, force=True)
+
+    def apply_preferences(self, prefs, force=False, styled=False):
+        old = self.preferences
+        self.preferences = deepcopy(prefs)
+        visual = ("theme", "custom", "overrides", "font_size", "font_family", "font_weight",
+                  "density", "buttons", "cards", "padding", "radius", "border_width")
+        changed = lambda keys: old is None or any(getattr(old, k) != getattr(prefs, k) for k in keys)
+        repaint = force or changed(visual)
+        if repaint and not styled:
+            apply_theme(QApplication.instance(), prefs)
+        if repaint or changed(("sidebar", "sidebar_width", "icon_size", "animation", "spacing")):
+            self.navigation.customize(self.preferences)
+        if changed(("dashboard", "hidden", "study_tools")):
+            self.today.customize(prefs)
+        if changed(("shortcuts",)):
+            for key, (_, default) in SHORTCUTS.items():
+                if key not in self.shortcuts:
+                    shortcut = QShortcut(self)
+                    shortcut.activated.connect(partial(self.run_shortcut, key))
+                    self.shortcuts[key] = shortcut
+                self.shortcuts[key].setKey(QKeySequence(prefs.shortcuts.get(key, default)))
+        if changed(("window",)):
+            state = self.windowState() & ~(Qt.WindowState.WindowFullScreen | Qt.WindowState.WindowMaximized)
+            state |= {"Normal": Qt.WindowState.WindowNoState, "Maximized": Qt.WindowState.WindowMaximized,
+                      "Full screen": Qt.WindowState.WindowFullScreen}[prefs.window]
+            self.setWindowState(state)
+        self.watch_theme()
+
+    def run_shortcut(self, key):
+        if not self.is_idle() or QApplication.activeModalWidget():
+            return
+        if key == "settings":
+            self.open_settings("Settings")
+        elif key in ("zen", "sidebar"):
+            current = self.preferences.sidebar
+            if key == "zen" and current != "Hidden":
+                self.expanded_mode = current
+            mode = (self.expanded_mode if current == "Hidden" else "Hidden") if key == "zen" else (
+                "Icons only" if current == "Expanded" else "Expanded")
+            prefs = replace(self.preferences, sidebar=mode)
+            try:
+                write_json(self.settings_path, asdict(prefs))
+            except (ValueError, OSError) as error:
+                self.statusBar().showMessage(str(error))
+                return
+            self.apply_preferences(prefs)
+        elif key == "new_task":
+            self.add_todo()
+        else:
+            pages = {"today": self.today, "subjects": self.syllabus, "pdfs": self.materials,
+                     "assignments": self.assignments, "plan": self.plan, "focus": self.focus}
+            self.navigation.setCurrentWidget(pages[key])
+
+    def open_settings(self, section):
+        if section == "About AcademicOS":
+            QMessageBox.about(self, section, "AcademicOS 0.13.0\nAn offline academic workspace for your subjects, study plans and PDFs.")
+            return
+        dialog = SettingsDialog(self, self.preferences, self.settings_path, section)
+        dialog.preview.connect(self.apply_preferences)
+        dialog.exec()
+        dialog.deleteLater()
 
     def navigate_without_loading(self,page):
         self.navigation.blockSignals(True)
@@ -308,7 +412,7 @@ class Shell(QMainWindow):
             self.plan_timer.start(max(1, min(2_147_000_000, int((deadline - time()) * 1000) + 1)))
 
     def catch_up_plan(self):
-        if not self.navigation.isEnabled():
+        if not self.is_idle():
             self.plan_timer.start(250)
             return
         if self.navigation.currentWidget() is self.plan:
@@ -417,6 +521,8 @@ class Shell(QMainWindow):
         self.submit(lambda: read_study(self.workspace.database, active_only=True), loaded)
 
     def focus_checkpoint(self, command, args, callback):
+        if not self.is_idle():
+            return
         def done(paused, error):
             callback(paused, error)
             if error:
@@ -478,7 +584,7 @@ class Shell(QMainWindow):
                 QProcess.startDetached(notifier,["--app-name=AcademicOS","AcademicOS",message])
 
     def check_coursework_reminders(self):
-        if not self.navigation.isEnabled():
+        if not self.is_idle():
             self.reminder_timer.start(250)
             return
         def loaded(result,error):
@@ -575,14 +681,17 @@ class Shell(QMainWindow):
             if error:
                 self.statusBar().showMessage(error)
             else:
-                syllabus, coverage = data
-                self.syllabus.refresh(syllabus, coverage, workspace=self.active_workspace)
+                syllabus, coverage, highlights = data
+                self.syllabus.refresh(syllabus, coverage, workspace=self.active_workspace, highlights=highlights)
                 if after:
                     after(syllabus)
         database = self.workspace.database
         active = self.active_workspace
-        self.submit(lambda: (read_syllabus(database, subject, active_only=True, exact=True),
-                             subject_coverages(database, active)), loaded)
+        def query():
+            syllabus = read_syllabus(database, subject, active_only=True, exact=True)
+            return syllabus, subject_coverages(database, active), read_topic_highlights(database, syllabus[1])
+
+        self.submit(query, loaded)
 
     def load_originals(self, subject):
         def loaded(pastes, error):
@@ -609,7 +718,7 @@ class Shell(QMainWindow):
         self.submit(lambda: topic_history(self.workspace.database, topic), loaded)
 
     def refresh_calendar_day(self):
-        if (self.navigation.currentWidget() is self.today and self.navigation.isEnabled()
+        if (self.navigation.currentWidget() is self.today and self.is_idle()
                 and local_day() != self.checklist_date):
             self.read_workspace()
 
@@ -652,9 +761,25 @@ class Shell(QMainWindow):
             if not record.archived and record.parent in years
         ],active)
 
+    def is_idle(self):
+        return self.pending_operations == 0
+
+    def eventFilter(self, watched, event):
+        # Keep the current page painted normally while a database operation
+        # finishes. Block input that could act on the old workspace or rows.
+        if self.pending_operations and event.type() in (
+            QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonRelease,
+            QEvent.Type.MouseButtonDblClick, QEvent.Type.KeyPress,
+            QEvent.Type.KeyRelease, QEvent.Type.ContextMenu, QEvent.Type.Wheel,
+        ):
+            if isinstance(watched, QWidget) and (
+                watched is self.navigation or self.navigation.isAncestorOf(watched)
+            ):
+                return True
+        return super().eventFilter(watched, event)
+
     def submit(self, action, callback):
         self.pending_operations += 1
-        self.navigation.setEnabled(False)
         if not self.statusBar().currentMessage():
             self.statusBar().showMessage("Loading…")
         future = self.worker.submit(action)
@@ -682,7 +807,6 @@ class Shell(QMainWindow):
     def finish_operation(self, callback, value, error):
         self.pending_operations -= 1
         if self.pending_operations == 0:
-            self.navigation.setEnabled(True)
             if self.statusBar().currentMessage() == "Loading…":
                 self.statusBar().clearMessage()
         callback(value, error)
@@ -826,7 +950,7 @@ class Shell(QMainWindow):
         self.submit(inspect_backup, preview)
 
     def closeEvent(self, event):
-        if not self.navigation.isEnabled():
+        if not self.is_idle():
             self.statusBar().showMessage("Wait for the current profile operation to finish.")
             event.ignore()
             return
@@ -838,6 +962,7 @@ class Shell(QMainWindow):
         self.date_timer.stop()
         self.plan_timer.stop()
         self.reminder_timer.stop()
+        self.geometry_store.setValue("geometry", self.saveGeometry())
         self.worker.shutdown()
         super().closeEvent(event)
 

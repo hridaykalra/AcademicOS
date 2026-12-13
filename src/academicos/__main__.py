@@ -28,13 +28,11 @@ def main(argv=None) -> int:
     from .storage.backup import active_database, export_profile
     from .storage.database import MigrationError, initialize
     from .ui.shell import Shell
-    from .ui.theme import apply_theme
 
     os.umask(0o077)
     app = QApplication([sys.argv[0]])
     app.setApplicationName("AcademicOS")
     app.setDesktopFileName("academicos")
-    apply_theme(app)
     profile = profile_directory()
     try:
         with profile_lock(profile) as acquired:

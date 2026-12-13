@@ -134,6 +134,10 @@ class TodayPage(QWidget):
         row.addWidget(self.plan_button)
         row.addWidget(self.focus_button)
         overview.addWidget(self.study_tools)
+        self.overview = top
+        self.section_hidden = []
+        self.show_study_tools = True
+        self.has_suggestions = self.has_subjects = self.has_syllabus = False
         layout.addWidget(top)
         self.next_block = None
         self.study_tools.hide()
@@ -195,6 +199,20 @@ class TodayPage(QWidget):
         self.checklist.hide()
         self.suggestion_panel.hide()
         self.update_actions()
+
+    def customize(self, prefs):
+        sections = {"overview": self.overview, "suggestions": self.suggestion_panel, "checklist": self.checklist}
+        for index, key in enumerate(prefs.dashboard):
+            self.layout().insertWidget(index, sections[key])
+        self.section_hidden = prefs.hidden
+        self.show_study_tools = prefs.study_tools
+        self.update_sections()
+
+    def update_sections(self):
+        self.overview.setVisible(not self.has_syllabus or "overview" not in self.section_hidden)
+        self.suggestion_panel.setVisible("suggestions" not in self.section_hidden and
+                                         (self.has_suggestions or not self.suggestion_feedback.isHidden()))
+        self.study_tools.setVisible(self.show_study_tools and self.has_subjects)
 
     def primary_action(self):
         self.primary_signal.emit()
@@ -295,8 +313,8 @@ class TodayPage(QWidget):
         self.primary.setVisible(not total)
         self.primary_signal = options[1]
         self.checklist.setVisible(active is not None)
-        self.suggestion_panel.setVisible(bool(suggestions) or self.suggestion_feedback.isVisible())
-        self.study_tools.setVisible(bool(subjects))
+        self.has_syllabus, self.has_subjects, self.has_suggestions = bool(total), bool(subjects), bool(suggestions)
+        self.update_sections()
         self.next_block = block if focus is None else None
         if focus:
             title = focus["topic_title"] or focus["subject_name"]

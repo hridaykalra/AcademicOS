@@ -1,6 +1,7 @@
 """Syllabus queries and commands under the workspace transaction owner."""
 
 from contextlib import closing
+from difflib import SequenceMatcher
 from time import time
 
 from ..domain.outline import parse_outline
@@ -129,6 +130,67 @@ def set_coverage(db, topic, coverage, command_key, at_utc=None, session=None):
     rebuild_topic(db, topic)
 
 
+def read_topic_highlights(database, subject):
+    with closing(connect(database)) as db:
+        highlights = {}
+        for topic, start, end in db.execute("""SELECT h.topic,h.start_offset,h.end_offset
+            FROM topic_highlight h JOIN topic t ON t.id=h.topic JOIN unit u ON u.id=t.unit
+            WHERE u.subject=? AND u.archived=0 AND t.archived=0
+            ORDER BY h.topic,h.start_offset""", (subject,)):
+            highlights.setdefault(topic, []).append((start, end))
+        return highlights
+
+
+def _merge_highlights(ranges):
+    merged = []
+    for start, end in sorted(ranges):
+        if merged and start <= merged[-1][1]:
+            merged[-1] = merged[-1][0], max(end, merged[-1][1])
+        else:
+            merged.append((start, end))
+    return merged
+
+
+def _replace_highlights(db, topic, ranges):
+    db.execute("DELETE FROM topic_highlight WHERE topic=?", (topic,))
+    db.executemany("INSERT INTO topic_highlight VALUES (?,?,?)",
+                   ((topic, start, end) for start, end in ranges))
+
+
+def set_topic_highlights(db, selections, highlighted, command_key):
+    """Apply text ranges using Qt's UTF-16 offsets."""
+    for topic, start, end in selections:
+        active_leaf_subject(db, topic)
+        title = db.execute("SELECT title FROM topic WHERE id=?", (topic,)).fetchone()[0]
+        if not 0 <= start < end <= len(title.encode("utf-16-le")) // 2:
+            raise ValueError("The syllabus text changed. Select it again.")
+        before = [tuple(row) for row in db.execute("""SELECT start_offset,end_offset
+            FROM topic_highlight WHERE topic=? ORDER BY start_offset""", (topic,))]
+        if highlighted:
+            after = _merge_highlights([*before, (start, end)])
+        else:
+            after = []
+            for left, right in before:
+                if right <= start or end <= left:
+                    after.append((left, right))
+                else:
+                    if left < start:
+                        after.append((left, start))
+                    if end < right:
+                        after.append((end, right))
+        if after == before:
+            continue
+        _replace_highlights(db, topic, after)
+        latest = db.execute("""SELECT coverage,command_key FROM topic_event
+            WHERE topic=? AND coverage IS NOT NULL ORDER BY at_utc DESC, id DESC LIMIT 1""",
+                            (topic,)).fetchone()
+        covered = bool(latest and latest["coverage"] == "covered")
+        if after and not covered:
+            set_coverage(db, topic, "covered", f"highlight:{command_key}:{topic}")
+        elif not after and covered and latest["command_key"].startswith("highlight:"):
+            set_coverage(db, topic, "pending", f"highlight:{command_key}:{topic}")
+
+
 def topic_history(database, topic):
     with closing(connect(database)) as db:
         return [tuple(row) for row in db.execute(
@@ -153,12 +215,26 @@ def _node(db, subject, kind, key):
 
 
 def edit_node(db, subject, kind, key, title):
-    _node(db, subject, kind, key)
+    previous = _node(db, subject, kind, key)["title"]
     title = title.strip()
     if not 1 <= len(title) <= 500:
         raise ValueError("Enter a title of 1 to 500 characters.")
     table = "unit" if kind == "unit" else "topic"
     db.execute(f"UPDATE {table} SET title=? WHERE id=?", (title, key))
+    if kind == "topic" and title != previous:
+        ranges = db.execute("SELECT start_offset,end_offset FROM topic_highlight WHERE topic=?",
+                            (key,)).fetchall()
+        if ranges:
+            remapped = []
+            for old, new, length in SequenceMatcher(None, previous, title, autojunk=False).get_matching_blocks():
+                old_offset = len(previous[:old].encode("utf-16-le")) // 2
+                new_offset = len(title[:new].encode("utf-16-le")) // 2
+                old_end = old_offset + len(previous[old:old + length].encode("utf-16-le")) // 2
+                for start, end in ranges:
+                    left, right = max(start, old_offset), min(end, old_end)
+                    if left < right:
+                        remapped.append((left + new_offset - old_offset, right + new_offset - old_offset))
+            _replace_highlights(db, key, _merge_highlights(remapped))
 
 
 def move_node(db, subject, kind, key, direction):

@@ -50,6 +50,22 @@ academicos
 
 The profile lives in `$XDG_DATA_HOME/academicos` or `~/.local/share/academicos`. The ZIP contains readable academic data. Keep it somewhere private.
 
+## Personalize the desktop app
+
+Click **AcademicOS** in the sidebar, or press **Ctrl+,**, to open settings. Changes preview in the running app. **Save** keeps them for every workspace on this profile. **Cancel** discards the preview. The curved arrow resets one control. **Restore defaults** keeps your saved theme library.
+
+In **Themes**, choose a palette or change individual colors. **Save as new theme** makes a named copy. **Update saved theme** applies edits to the selected custom palette. Follow system uses Qt's light/dark preference. Follow Omarchy reads the active local theme and falls back to the system palette when it is unavailable.
+
+Import AcademicOS JSON or a Base16 YAML scheme from the [Tinted Theming collection](https://github.com/tinted-theming/schemes). The importer reads literal color values offline. The bundled palettes are original interpretations. When sharing an imported community palette, keep its author's credit and license with the export. An AcademicOS theme is UTF-8 JSON, up to 128 KB. It has this structure:
+
+```json
+{"format":"academicos-theme","version":1,"name":"Evening","colors":{"base":"#172022","ink":"#e6eeee","accent":"#89d4bc"}}
+```
+
+Optional color keys are `sidebar`, `panel`, `control`, `mute`, `border`, `hero`, and `marker`. Values are six-digit hex colors. Export includes the full palette. Typography, layout, and shortcuts are profile preferences.
+
+In **Layout customization**, move Today sections up or down and uncheck optional sections to hide them. Today keeps first-time setup visible until you have a syllabus. **Ctrl+Shift+Z** toggles Zen mode and **Ctrl+Shift+B** collapses the sidebar. The AcademicOS menu remains accessible when the sidebar is hidden and includes page navigation. Set animation duration to **Off** for instant transitions.
+
 ## Build a development package on Arch
 
 The project includes a local package recipe. The source archive must be regenerated after changes.

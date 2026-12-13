@@ -1,10 +1,10 @@
 """Left-hand navigation for the AcademicOS workspace."""
 
-from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QPropertyAnimation, QEasingCurve, QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QComboBox, QFrame, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
-    QScrollArea, QStackedWidget, QVBoxLayout, QWidget,
+    QMenu, QPushButton, QGraphicsOpacityEffect, QScrollArea, QStackedWidget, QVBoxLayout, QWidget,
 )
 
 
@@ -50,6 +50,8 @@ def nav_icon(key, color, size=20):
 
 
 class Navigation(QWidget):
+    settings_requested = Signal(str)
+    zen_requested = Signal()
     currentChanged=Signal(int)
     period_changed=Signal(int)
     new_workspace = Signal()
@@ -75,15 +77,21 @@ class Navigation(QWidget):
         rail.setSpacing(10)
 
         brand=QHBoxLayout()
-        self.mark=QLabel()
-        self.mark.setObjectName("BrandMark")
-        self.mark.setFixedSize(32,32)
-        self.mark.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.mark.setPixmap(nav_icon("subjects","#092e28").pixmap(20,20))
-        brand.addWidget(self.mark)
-        self.brand=QLabel("AcademicOS")
+        self.brand = QPushButton("AcademicOS")
         self.brand.setObjectName("BrandName")
-        brand.addWidget(self.brand,1)
+        self.brand.setAccessibleName("AcademicOS menu")
+        self.brand.setToolTip("AcademicOS settings and appearance")
+        self.brand_row = brand
+        self.menu = QMenu(self.brand)
+        for title in ("Settings", "Appearance", "Themes", "Layout customization", "Keyboard shortcuts", "About AcademicOS"):
+            self.menu.addAction(title, lambda checked=False, title=title: self.settings_requested.emit(title))
+        self.menu.addSeparator()
+        self.zen_action = self.menu.addAction("Enter Zen mode", self.zen_requested.emit)
+        self.brand.setMenu(self.menu)
+        brand.addWidget(self.brand)
+        self.nav_menu = self.menu.addMenu("Go to page")
+        self.preferences = None
+        self.keys = []
         rail.addLayout(brand)
 
         self.list=QListWidget()
@@ -132,6 +140,13 @@ class Navigation(QWidget):
         self.page_title=QLabel()
         self.page_title.setObjectName("PageTitle")
         header.addWidget(self.page_title,1)
+        self.effect = QGraphicsOpacityEffect(self.page_title)
+        self.effect.setOpacity(1)
+        self.page_title.setGraphicsEffect(self.effect)
+        self.fade = QPropertyAnimation(self.effect, b"opacity", self)
+        self.fade.setStartValue(.84)
+        self.fade.setEndValue(1.)
+        self.fade.setEasingCurve(QEasingCurve.Type.OutCubic)
         self.header = header
         main.addLayout(header)
         main.addWidget(self.stack,1)
@@ -141,10 +156,17 @@ class Navigation(QWidget):
 
     def _page_changed(self,index):
         self.page_title.setText(self.entries[index][2])
+        if self.preferences and self.preferences.animation and self.isVisible():
+            self.fade.stop()
+            self.fade.setDuration(100 * self.preferences.animation // 100)
+            self.fade.start()
         self.currentChanged.emit(index)
 
     def add_page(self,widget,title,key,group,description="",*,extra=False):
-        item=QListWidgetItem(nav_icon(key,"#799a93"),title)
+        self.keys.append(key)
+        if not extra:
+            self.nav_menu.addAction(title, lambda: self.setCurrentWidget(widget))
+        item=QListWidgetItem(nav_icon(key,self.palette().highlight().color()),title)
         item.setData(Qt.ItemDataRole.UserRole,len(self.entries))
         item.setData(Qt.ItemDataRole.AccessibleTextRole,title)
         item.setToolTip(title)
@@ -223,12 +245,49 @@ class Navigation(QWidget):
 
     def resizeEvent(self,event):
         super().resizeEvent(event)
-        compact=event.size().width()<830
-        if compact==self.compact:
+        self.fit_sidebar()
+
+    def customize(self, prefs):
+        previous = self.preferences
+        self.preferences = prefs
+        if previous is None or any(getattr(previous, k) != getattr(prefs, k) for k in ("spacing", "padding", "density")):
+            extra = {"Compact": -2, "Comfortable": 0, "Spacious": 3}[prefs.density]
+            for frame in self.stack.findChildren(QFrame):
+                if frame.objectName() in ("StudyHero", "Panel") and frame.layout() is not None:
+                    margin = prefs.padding + extra
+                    frame.layout().setContentsMargins(margin + 4, margin + 2, margin + 4, margin + 2)
+                    frame.layout().setSpacing(max(2, prefs.spacing - 4 + extra))
+        self.list.setIconSize(QSize(prefs.icon_size, prefs.icon_size))
+        color = self.palette().highlight().color()
+        self.brand.setIcon(nav_icon("subjects", color, prefs.icon_size))
+        self.brand.setIconSize(self.list.iconSize())
+        for i, (_, item, _) in enumerate(self.entries):
+            item.setIcon(nav_icon(self.keys[i], color, prefs.icon_size))
+            item.setSizeHint(QSize(24, max(prefs.icon_size + 10, self.fontMetrics().height() + 10,
+                                           {"Compact":32,"Comfortable":38,"Spacious":46}[prefs.density])))
+            layout = self.stack.widget(i).widget().layout()
+            layout.setContentsMargins(prefs.spacing * 2, prefs.spacing, prefs.spacing * 2, prefs.spacing + 8)
+        self.fit_sidebar(force=True)
+
+    def fit_sidebar(self, force=False):
+        mode = self.preferences.sidebar if self.preferences else "Expanded"
+        hidden = mode == "Hidden"
+        compact = self.width() < 830 or mode != "Expanded"
+        if compact == self.compact and not force:
             return
-        self.compact=compact
-        self.sidebar.setFixedWidth(72 if compact else 218)
-        self.brand.setVisible(not compact)
+        self.compact = compact
+        self.sidebar.setFixedWidth(72 if compact else self.preferences.sidebar_width if self.preferences else 218)
+        self.sidebar.setVisible(not hidden)
+        self.zen_action.setText("Leave Zen mode" if hidden else "Enter Zen mode")
+        if hidden:
+            self.header.insertWidget(0, self.brand)
+        else:
+            self.brand_row.addWidget(self.brand)
+        self.brand.setText("" if compact and not hidden else "AcademicOS")
+        self.brand.show()
+        if not compact:
+            self.brand.setToolTip("AcademicOS settings and appearance")
+        self.nav_menu.menuAction().setVisible(hidden)
         self.period_label.setVisible(not compact)
         if compact:
             self.year_row.addWidget(self.workspace_menu)
@@ -236,7 +295,8 @@ class Navigation(QWidget):
             self.period.setMaximumWidth(235)
         else:
             self.year_heading.addWidget(self.workspace_menu)
-            self.rail.insertWidget(self.rail.indexOf(self.list), self.year_controls)
+            if self.year_controls.parentWidget() is not self.sidebar:
+                self.rail.insertWidget(self.rail.indexOf(self.list), self.year_controls)
             self.period.setMaximumWidth(16777215)
         self.fit_period()
         self.year_controls.show()

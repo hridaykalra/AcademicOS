@@ -8,7 +8,8 @@ from academicos.application.materials import (
     add_pdfs, material_target, read_materials, read_pdf_folders, remove_pdf_folder, save_pdf_folder,
 )
 from academicos.application.syllabus import (
-    accept_outline, edit_node, read_syllabus, split_topic, subject_coverages, workspace_coverage,
+    accept_outline, edit_node, read_syllabus, read_topic_highlights, set_topic_highlights, split_topic,
+    subject_coverages, workspace_coverage,
 )
 from academicos.application.tasks import add_topic_task, change_task_state, delete_task, read_tasks, save_task
 from academicos.application.workspace import Record, Workspace, create_workspace, save_record
@@ -32,6 +33,29 @@ class DailyWorkspaceTests(unittest.TestCase):
         key = self.write(save_record, "subject", Record(0, name, workspace, False))
         self.write(accept_outline, key, syllabus, name)
         return key, read_syllabus(self.database, key)[3]
+
+    def test_word_highlights_persist_and_remove_only_the_selected_text(self):
+        initialize(self.database, migrations=MIGRATIONS[:12])
+        year = self.workspace("First")
+        subject, topics = self.subject(year, "Optics", "Waves\n  🔬Light waves")
+        topic = topics[0][0]
+        initialize(self.database)
+
+        self.write(set_topic_highlights, [(topic, 2, 7)], True, "light")
+        self.assertEqual(read_topic_highlights(self.database, subject), {topic: [(2, 7)]})
+        self.assertEqual(workspace_coverage(self.database, year), (1, 1))
+        self.write(set_topic_highlights, [(topic, 6, 13)], True, "overlap")
+        self.write(set_topic_highlights, [(topic, 7, 8)], False, "only-space")
+        self.assertEqual(read_topic_highlights(self.database, subject), {topic: [(2, 7), (8, 13)]})
+
+        self.write(edit_node, subject, "topic", topic, "A 🔬Light waves")
+        self.assertEqual(read_topic_highlights(self.database, subject), {topic: [(4, 9), (10, 15)]})
+        self.write(set_topic_highlights, [(topic, 4, 9)], False, "remove-first")
+        self.assertEqual(read_topic_highlights(self.database, subject), {topic: [(10, 15)]})
+        self.assertEqual(workspace_coverage(self.database, year), (1, 1))
+        self.write(set_topic_highlights, [(topic, 10, 15)], False, "remove-last")
+        self.assertEqual(read_topic_highlights(self.database, subject), {})
+        self.assertEqual(workspace_coverage(self.database, year), (0, 1))
 
     def test_coverage_counts_topics_and_remains_independent_of_task_state(self):
         initialize(self.database)

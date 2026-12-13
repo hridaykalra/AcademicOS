@@ -1,6 +1,6 @@
 """Shared presentation for structured pages and their contextual actions."""
 
-from PySide6.QtCore import QEvent, QObject, QSize, Qt
+from PySide6.QtCore import QEvent, QItemSelectionModel, QObject, QSize, Qt
 from PySide6.QtWidgets import (
     QBoxLayout, QFrame, QHeaderView, QLabel, QListWidget, QListWidgetItem, QMenu, QPushButton, QSizePolicy, QVBoxLayout, QWidget,
 )
@@ -89,7 +89,10 @@ def install_row_actions(tree, menu, is_row, edit):
     def show(position):
         item = tree.itemAt(position)
         if item is not None and is_row(item):
-            tree.setCurrentItem(item)
+            if item.isSelected():
+                tree.setCurrentItem(item, 0, QItemSelectionModel.SelectionFlag.NoUpdate)
+            else:
+                tree.setCurrentItem(item)
             menu.popup(tree.viewport().mapToGlobal(position))
 
     def show_current():

@@ -457,21 +457,28 @@ class MaterialsPage(QWidget):
         focus_key = subject if not self.folder_mode else (
             previous.data(Qt.ItemDataRole.UserRole) if previous else None
         )
-        self.folders.clear()
         self.first_subject.setVisible(not subjects)
         self.first_subject.setText("Add your first subject" if workspace is not None else "Create workspace")
         self.root_hint.setText("Open a subject to find its PDFs." if subjects else
                                "Add a subject to give your PDFs a home." if workspace is not None else
                                "Create an academic year before adding subject PDFs.")
         self.subject_search.setVisible(bool(subjects))
-        for key, name, _ in subjects:
-            count = (counts or {}).get(key, 0)
-            caption = f"{count} file" if count == 1 else f"{count} files"
-            item = self.folders.add_card(key, name, caption)
-            if key == focus_key:
-                self.folders.setCurrentItem(item)
-        self.filter_subjects(self.subject_search.text())
-        QTimer.singleShot(0, self.folders.fit)
+        cards = [(key, name, (counts or {}).get(key, 0)) for key, name, _ in subjects]
+        signature = (workspace, cards)
+        if getattr(self, "_library_signature", None) != signature:
+            self._library_signature = signature
+            self.folders.clear()
+            for key, name, count in cards:
+                caption = f"{count} file" if count == 1 else f"{count} files"
+                self.folders.add_card(key, name, caption)
+            self.filter_subjects(self.subject_search.text())
+            QTimer.singleShot(0, self.folders.fit)
+        if focus_key is not None:
+            for index in range(self.folders.count()):
+                item = self.folders.item(index)
+                if item.data(Qt.ItemDataRole.UserRole) == focus_key:
+                    self.folders.setCurrentItem(item)
+                    break
         self.folders_panel.setVisible(self.folder_mode)
         self.contents.setVisible(not self.folder_mode)
         if self.task not in {key for key,_ in self.coursework}:
@@ -513,7 +520,7 @@ class MaterialsPage(QWidget):
             for key, name in self.subfolders:
                 if all(term in name.casefold() for term in terms):
                     folder_item = QTreeWidgetItem([name, "Folder"])
-                    folder_item.setIcon(0, nav_icon("workspace", "#82b4a4"))
+                    folder_item.setIcon(0, nav_icon("workspace", self.palette().highlight().color()))
                     folder_item.setData(0, Qt.ItemDataRole.UserRole + 1, key)
                     self.tree.addTopLevelItem(folder_item)
                     if key == selected_folder and selected_id is None:
