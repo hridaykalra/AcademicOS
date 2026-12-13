@@ -260,7 +260,7 @@ class Shell(QMainWindow):
 
     def open_settings(self, section):
         if section == "About AcademicOS":
-            QMessageBox.about(self, section, "AcademicOS 0.14.0\nAn offline academic workspace for your subjects, study plans and PDFs.")
+            QMessageBox.about(self, section, "AcademicOS 0.14.1\nAn offline academic workspace for your subjects, study plans and PDFs.")
             return
         dialog = SettingsDialog(self, self.preferences, self.settings_path, section)
         dialog.preview.connect(self.apply_preferences)

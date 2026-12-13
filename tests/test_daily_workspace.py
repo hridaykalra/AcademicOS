@@ -9,7 +9,7 @@ from academicos.application.materials import (
 )
 from academicos.application.syllabus import (
     accept_outline, edit_node, read_syllabus, read_topic_highlights, set_topic_highlights, split_topic,
-    subject_coverages, workspace_coverage,
+    subject_counts, subject_coverages, workspace_coverage,
 )
 from academicos.application.tasks import add_topic_task, change_task_state, delete_task, read_tasks, save_task
 from academicos.application.workspace import Record, Workspace, create_workspace, save_record
@@ -111,6 +111,25 @@ class DailyWorkspaceTests(unittest.TestCase):
         self.assertEqual((rows[0]["topic"], rows[0]["can_cover"], rows[0]["done"]), (parent, 0, 0))
         with self.assertRaises(ValueError):
             self.write(split_topic, subject, parent, ["Duplicate", "Split"])
+
+    def test_subject_counts_use_list_boundaries_for_saved_and_pasted_topics(self):
+        from academicos.domain.outline import draft_pasted_syllabus, split_topic_text
+
+        line = 'Limits,Series.Derivatives. "Supply, demand", f(x, y), 1,000 samples, 2.5 Hz.'
+        expected = ["Limits", "Series", "Derivatives", '"Supply, demand"', "f(x, y)",
+                    "1,000 samples", "2.5 Hz"]
+        self.assertEqual(split_topic_text(line), expected)
+        self.assertEqual(split_topic_text("www.example.org, notes.pdf. TCP/IP,,;"),
+                         ["www.example.org", "notes.pdf", "TCP/IP"])
+        initialize(self.database)
+        year = self.workspace("First")
+        legacy, rows = self.subject(year, "Existing", "Unit 1, basics\n  Group, heading\n    " + line)
+        pasted, _ = self.subject(year, "Pasted", draft_pasted_syllabus("Unit 1, basics\n" + line))
+        empty = self.write(save_record, "subject", Record(0, "Empty", year, False))
+        self.assertEqual(subject_counts(self.database, year),
+                         [(empty, "Empty", 0), (legacy, "Existing", 7), (pasted, "Pasted", 7)])
+        self.write(edit_node, legacy, "topic", rows[-1][0], "Limits,Series")
+        self.assertEqual(subject_counts(self.database, year)[1], (legacy, "Existing", 2))
 
     def test_pdf_folder_rejects_wrong_subject_and_invalid_batch(self):
         initialize(self.database)

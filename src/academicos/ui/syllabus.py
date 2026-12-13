@@ -21,13 +21,17 @@ from ..application.syllabus import (
 )
 from ..application.revisions import request_review
 from ..application.workspace import archive_record, rename_subject
-from ..domain.outline import draft_pasted_syllabus, parse_outline, split_topic_text
+from ..domain.outline import draft_pasted_syllabus, parse_outline, split_topic_text, topic_title_count
 
 
 from .panels import ResponsiveSplit, SubjectCards, actions_menu, button, install_row_actions, label, panel, prepare_table
 
 
 HIGHLIGHT_RANGES = Qt.ItemDataRole.UserRole + 2
+
+
+def topic_count_label(count):
+    return f"{count} topic" if count == 1 else f"{count} topics"
 
 
 class OutlineDialog(QDialog):
@@ -293,9 +297,9 @@ class PasteSyllabusDialog(QDialog):
             layout.addWidget(label(destination, "SectionTitle"))
         self.original = QPlainTextEdit()
         self.original.setAccessibleName("Original syllabus text")
-        self.original.setPlaceholderText("UNIT I: Introduction\nOperating system basics\nSystem calls\n\nUNIT II: Processes\nCPU scheduling")
+        self.original.setPlaceholderText("UNIT I: Introduction\nOperating system basics, system calls. File systems.\n\nUNIT II: Processes\nCPU scheduling")
         if unit_title is not None:
-            self.original.setPlaceholderText("Paste the topics for this unit here.")
+            self.original.setPlaceholderText("Separate topics with commas, full stops, or new lines.")
         self.original.textChanged.connect(self.invalidate_preview)
         layout.addWidget(self.original)
         layout.addWidget(button("Review paste", self.review), 0, Qt.AlignmentFlag.AlignLeft)
@@ -630,6 +634,8 @@ class SyllabusPage(QWidget):
         layout.addWidget(self.highlight_feedback)
 
         outline, outline_layout = panel("Syllabus")
+        self.topic_summary = label()
+        outline_layout.addWidget(self.topic_summary)
         self.tree = prepare_table(SyllabusTree(), ["Unit or topic"], [], hierarchy=True)
         self.tree.setHeaderHidden(True)
         self.tree.setAccessibleName("Syllabus hierarchy")
@@ -884,7 +890,7 @@ class SyllabusPage(QWidget):
             self.cards.blockSignals(True)
             self.cards.clear()
             for key, name, total in counts:
-                caption = f"{total} topics" if total else "Add syllabus"
+                caption = topic_count_label(total) if total else "Add syllabus"
                 item = self.cards.add_card(key, name, caption)
                 if key == self.last_subject:
                     self.cards.setCurrentItem(item)
@@ -940,7 +946,8 @@ class SyllabusPage(QWidget):
             (topic_items[parent] if parent is not None else unit_items[unit]).addChild(item)
             topic_items[key] = item
             if leaf:
-                total += 1
+                total += topic_title_count(title)
+        self.topic_summary.setText(topic_count_label(total))
         self.tree.addTopLevelItems(list(unit_items.values()))
         for key, item in unit_items.items():
             node = ("unit", key)

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.14.1
+
+- Count comma- and sentence-separated topics in new and existing syllabi. Subject cards and the syllabus view show the same total.
+
 ## 0.14.0
 
 - Give Today a visual task completion summary and a grid of workspace statistics.

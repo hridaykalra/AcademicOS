@@ -4,7 +4,7 @@ from contextlib import closing
 from difflib import SequenceMatcher
 from time import time
 
-from ..domain.outline import parse_outline
+from ..domain.outline import parse_outline, topic_title_count
 from ..storage.database import connect
 
 
@@ -339,8 +339,9 @@ def subject_coverages(database, semester):
 
 def subject_counts(database, semester):
     with closing(connect(database)) as db:
+        db.create_function("topic_title_count", 1, topic_title_count, deterministic=True)
         return [tuple(row) for row in db.execute("""
-            SELECT s.id,s.name,count(t.id)
+            SELECT s.id,s.name,coalesce(sum(topic_title_count(t.title)) FILTER (WHERE t.id IS NOT NULL), 0)
             FROM subject s LEFT JOIN unit u ON u.subject=s.id AND u.archived=0
             LEFT JOIN topic t ON t.unit=u.id AND t.archived=0
               AND NOT EXISTS (SELECT 1 FROM topic c WHERE c.parent_topic=t.id AND c.archived=0)

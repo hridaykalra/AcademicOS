@@ -18,7 +18,7 @@ cd AcademicOS
 ## Your first study session
 
 1. Choose **Create workspace**, name your academic year, and add your first subject.
-2. Open the subject and choose **Paste syllabus**. Paste your units, choose **Review paste**, edit the topics, and save.
+2. Open the subject and choose **Paste syllabus**. Paste your units, choose **Review paste**, edit the topics, and save. Commas, full stops, semicolons, and line breaks separate topics. Put a phrase in double quotes to keep it together, such as “Demand, supply and prices”.
 3. Choose **Add to Today** on a topic. Open **Study Tasks** to see your checklist, or start a timed session in **FocusForge**.
 
 **Today** shows your workspace statistics. Use **PDFs** to store handouts by subject and folder, **Assignments** for deadlines, and **Study Plan** to plan around your availability and exams.

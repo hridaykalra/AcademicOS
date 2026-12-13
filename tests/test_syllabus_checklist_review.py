@@ -51,6 +51,15 @@ class ChecklistReviewTests(unittest.TestCase):
             self.assertEqual(read_syllabus(db, subject)[2], units)
         dialog.close()
 
+    def test_subject_page_counts_phrases_without_changing_saved_text(self):
+        page = SyllabusPage()
+        self.addCleanup(page.close)
+        title = "Limits, series. Integration."
+        page.refresh(([(2, "Math", "Year")], 2, [(3, "Methods, applications")],
+                      [(4, 3, None, title, "pending")]), workspace=1)
+        self.assertEqual(page.topic_summary.text(), "3 topics")
+        self.assertEqual(page.tree.topLevelItem(0).child(0).text(0), title)
+
     def test_unit_action_keeps_the_selected_destination_on_retry_and_cancel(self):
         page = SyllabusPage()
         page.refresh(([(2, "Math", "Year")], 2, [(3, "Methods"), (4, "Practice")], []),

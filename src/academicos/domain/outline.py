@@ -39,29 +39,57 @@ UNIT_HEADING = re.compile(
 LIST_MARKER = re.compile(r"^\s*(?:\d+[.)]\s+|[-*]\s+|[•▪●]\s*)")
 
 
+BRACKET_CLOSE = {"(": ")", "[": "]", "{": "}"}
+
 PROTECTED_PERIOD = re.compile(
     r"(?i)\b(?:[a-z](?:\.[a-z])+|vs|etc|approx|fig|no|dr|mr|mrs|prof)\.|(?<=\d)\.(?=\d)"
 )
 
 
+# Protect familiar dotted tokens without requiring spaces between list entries.
+TECHNICAL_TERM = re.compile(
+    r"(?i)(?:https?://|www\.)[^\s,;()\[\]{}<>]+[\w/]|"
+    r"(?<![\w.-])[\w-]+(?:\.[\w-]+)*\.(?:com|org|net|edu|gov|io|pdf|docx|py|csv|json|txt)\b"
+)
+GROUPED_NUMBER = re.compile(r"(?<![\w,])\d{1,3}(?:,\d{3})+(?!\d)")
+QUOTED_PHRASE = re.compile(r"""“[^”\n]+”|"[^"\n]+"|‘[^’\n]+’|(?<!\w)'[^'\n]+'(?!\w)""")
+
+
 def split_topic_text(text: str) -> list[str]:
-    """Suggest checklist boundaries while preserving common technical punctuation."""
+    """Split a syllabus list, keeping punctuation inside terms and examples intact."""
     text = LIST_MARKER.sub("", text, count=1)
-    protected = {index for match in PROTECTED_PERIOD.finditer(text)
-                 for index in range(match.start(), match.end()) if text[index] == "."}
+    if not any(separator in text for separator in ",;."):
+        title = text.strip()
+        return [title] if title else []
+    protected = set()
+    for pattern in (PROTECTED_PERIOD, TECHNICAL_TERM, GROUPED_NUMBER, QUOTED_PHRASE):
+        for match in pattern.finditer(text):
+            protected.update(range(match.start(), match.end()))
+
+    # Only matched brackets group a phrase. A missing closing bracket in a paste
+    # should not swallow every remaining separator on the line.
+    stack = []
+    spans = []
+    for index, char in enumerate(text):
+        if index in protected:
+            continue
+        if char in "([{":
+            stack.append((char, index))
+        elif stack and char == BRACKET_CLOSE[stack[-1][0]]:
+            _, opening = stack.pop()
+            spans.append((opening, index))
+
+    # Record each outer span once, including matched pairs inside an unclosed pair.
+    end = -1
+    for opening, closing in sorted(spans):
+        if opening > end:
+            protected.update(range(opening, closing + 1))
+            end = closing
+
     topics = []
-    brackets = []
     start = 0
     for index, char in enumerate(text):
-        if char in "([{":
-            brackets.append(char)
-        elif brackets and char == {"(": ")", "[": "]", "{": "}"}[brackets[-1]]:
-            brackets.pop()
-        if not brackets and char in ",;." and index not in protected:
-            if char == "," and text[index - 1:index].isdigit() and text[index + 1:index + 2].isdigit():
-                continue
-            if char == "." and index + 1 < len(text) and not text[index + 1].isspace():
-                continue
+        if char in ",;." and index not in protected:
             title = text[start:index].strip()
             if title:
                 topics.append(title)
@@ -69,6 +97,11 @@ def split_topic_text(text: str) -> list[str]:
     if tail := text[start:].strip():
         topics.append(tail)
     return topics
+
+
+def topic_title_count(title: str) -> int:
+    """Count the study topics represented by a saved leaf entry."""
+    return len(split_topic_text(title))
 
 
 def draft_pasted_syllabus(text: str) -> str:
