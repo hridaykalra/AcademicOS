@@ -114,7 +114,7 @@ class SettingsDialog(QDialog):
                 field.valueChanged.connect(lambda value, key=key: self.set_value(key, value))
             self.row(layout if key in ("sidebar", "sidebar_width", "icon_size", "spacing", "window")
                      else appearance, LABELS[key], field, lambda key=key: self.reset(key))
-        theme = QComboBox()
+        self.theme_box = theme = QComboBox()
         theme.addItems([SYSTEM, OMARCHY, *PRESETS, *self.draft.custom])
         theme.setCurrentText(self.draft.theme)
         theme.textActivated.connect(self.select_theme)
@@ -122,7 +122,8 @@ class SettingsDialog(QDialog):
         manage = QPushButton("Manage themes…")
         menu = QMenu(manage)
         menu.addAction("Save as new theme…", self.copy_theme)
-        menu.addAction("Update saved theme", self.update_theme).setEnabled(self.draft.theme in self.draft.custom)
+        self.update_action = menu.addAction("Update saved theme", self.update_theme)
+        self.update_action.setEnabled(self.draft.theme in self.draft.custom)
         menu.addSeparator()
         menu.addAction("Import theme…", self.load_theme)
         menu.addAction("Export palette…", self.export_theme)
@@ -130,14 +131,12 @@ class SettingsDialog(QDialog):
             QUrl("https://github.com/tinted-theming/schemes")))
         manage.setMenu(menu)
         themes.addRow("", manage)
-        colors = colors_for(QApplication.instance(), self.draft)
+        self.swatches = {}
         for key, label in COLOR_NAMES.items():
-            field = QPushButton(colors[key])
-            swatch = QPixmap(18, 18)
-            swatch.fill(QColor(colors[key]))
-            field.setIcon(QIcon(swatch))
+            self.swatches[key] = field = QPushButton()
             field.clicked.connect(lambda checked=False, k=key: self.pick_color(k))
             self.row(themes, label, field, lambda k=key: self.reset_color(k))
+        self.refresh_colors()
         tools = QCheckBox("Show Study Plan and FocusForge on Today")
         tools.setChecked(self.draft.study_tools)
         tools.toggled.connect(lambda value: self.set_value("study_tools", value))
@@ -201,22 +200,36 @@ class SettingsDialog(QDialog):
         self.fill()
         self.timer.start()
 
+    def refresh_colors(self):
+        colors = colors_for(QApplication.instance(), self.draft)
+        for key, field in self.swatches.items():
+            if field.text() == colors[key]:
+                continue
+            field.setText(colors[key])
+            swatch = QPixmap(18, 18)
+            swatch.fill(QColor(colors[key]))
+            field.setIcon(QIcon(swatch))
+
     def select_theme(self, name):
         self.draft.theme = name
         self.draft.overrides.clear()
-        self.fill()
+        if self.theme_box.findText(name) < 0:
+            self.theme_box.addItem(name)
+        self.theme_box.setCurrentText(name)
+        self.update_action.setEnabled(name in self.draft.custom)
+        self.refresh_colors()
         self.timer.start()
 
     def pick_color(self, key):
         color = QColorDialog.getColor(QColor(colors_for(QApplication.instance(), self.draft)[key]), self, COLOR_NAMES[key])
         if color.isValid():
             self.draft.overrides[key] = color.name()
-            self.fill()
+            self.refresh_colors()
             self.timer.start()
 
     def reset_color(self, key):
         self.draft.overrides.pop(key, None)
-        self.fill()
+        self.refresh_colors()
         self.timer.start()
 
     def add_theme(self, name, colors):

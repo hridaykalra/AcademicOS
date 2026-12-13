@@ -9,6 +9,17 @@ from PySide6.QtWidgets import (
     QInputDialog, QLineEdit, QMessageBox, QPushButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
+# Initialize the optional PySide types and enum converters on the GUI thread.
+# Loading a document on the worker can otherwise race lazy QtPdfWidgets imports.
+try:
+    from PySide6.QtPdf import QPdfDocument
+    from PySide6.QtPdfWidgets import QPdfView
+    PDF_OK = QPdfDocument.Error.None_
+    PDF_PASSWORD = QPdfDocument.Error.IncorrectPassword
+except ImportError:
+    QPdfView = None
+
+
 from ..application.materials import (
     add_pdfs, material_target, remove_pdf_folder, remove_subject_pdf,
     rename_subject_pdf, save_material, save_pdf_folder,
@@ -26,39 +37,21 @@ SOURCE_HELP = {
 
 def show_pdf_preview(parent, path, title):
     """Use Qt's PDF reader when available, including for extensionless stored copies."""
-    try:
-        from PySide6.QtPdf import QPdfDocument
-        from PySide6.QtPdfWidgets import QPdfView
-    except ImportError:
+    if QPdfView is None:
         return False
 
     dialog = QDialog(parent)
     dialog.setObjectName("PdfPreview")
-    dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
     dialog.setWindowTitle(title if title.casefold().endswith(".pdf") else f"{title}.pdf")
+    layout = QVBoxLayout(dialog)
     view = QPdfView(dialog)
-    # The reader emits signals while closing. Keep it alive until the view is destroyed.
-    document = QPdfDocument(dialog)
-    error = document.load(str(path))
-    if error != QPdfDocument.Error.None_:
-        dialog.deleteLater()
-        if error == QPdfDocument.Error.IncorrectPassword:
-            return False
-        QMessageBox.warning(parent, "Cannot preview PDF",
-                            "The PDF could not be read. Try replacing it with a working copy.")
-        return True
-
-    view.setDocument(document)
-    dialog.finished.connect(lambda _: view.setDocument(None))
     view.setPageMode(QPdfView.PageMode.MultiPage)
     view.setZoomMode(QPdfView.ZoomMode.FitToWidth)
     view.setAccessibleName(title)
-    layout = QVBoxLayout(dialog)
     layout.addWidget(view, 1)
     footer = QHBoxLayout()
-    pages = document.pageCount()
-    page_count = "1 page" if pages == 1 else f"{pages} pages"
-    footer.addWidget(label(f"{dialog.windowTitle()} · {page_count}"), 1)
+    caption = label("Opening PDF…")
+    footer.addWidget(caption, 1)
     close = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
     close.rejected.connect(dialog.reject)
     footer.addWidget(close)
@@ -66,7 +59,40 @@ def show_pdf_preview(parent, path, title):
     window = parent.window()
     dialog.resize(min(850, window.width()), min(680, window.height()))
     dialog.open()
-    view.setFocus()
+    gui_thread = dialog.thread()
+
+    def read_document():
+        document = QPdfDocument()
+        error = document.load(str(path))
+        if error == PDF_PASSWORD:
+            return None
+        if error != PDF_OK:
+            raise ValueError("The PDF could not be read. Try replacing it with a working copy.")
+        document.moveToThread(gui_thread)
+        return document
+
+    def loaded(document, error):
+        # Keep the shell alive until delivery if the student closed it while loading.
+        if not dialog.isVisible():
+            dialog.deleteLater()
+            return
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        if error:
+            caption.setText(error)
+            return
+        if document is None:
+            dialog.close()
+            if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))):
+                QMessageBox.warning(parent, "Material unavailable", "The desktop reader could not open this PDF.")
+            return
+        document.setParent(dialog)
+        view.setDocument(document)
+        dialog.finished.connect(lambda _: view.setDocument(None))
+        count = document.pageCount()
+        caption.setText(f"{dialog.windowTitle()} · {count} {'page' if count == 1 else 'pages'}")
+        view.setFocus()
+
+    parent.submit(read_document, loaded)
     return True
 
 
@@ -141,8 +167,9 @@ class MaterialsPage(QWidget):
     download_requested = Signal(object, str)
     subject_requested = Signal()
 
-    def __init__(self, profile):
+    def __init__(self, profile, submit):
         super().__init__()
+        self.submit = submit
         self.profile = profile
         self.topics = []
         self.coursework = []
@@ -192,7 +219,7 @@ class MaterialsPage(QWidget):
         self.subject.hide()
         self.add_button.setParent(self)
         self.add_button.hide()
-        toolbar.addWidget(button("‹ All subjects", self.show_folders))
+        toolbar.addWidget(button("‹ All subjects", self.open_library))
         self.back_button = button("", self.back_to_subject)
         toolbar.addWidget(self.back_button)
         toolbar.addStretch()
@@ -264,6 +291,10 @@ class MaterialsPage(QWidget):
         files_layout.addWidget(library)
         files_layout.addStretch()
         self.enable_actions()
+
+    def open_library(self):
+        self.show_folders()
+        self.load()
 
     def show_folders(self):
         self.folder_mode=True
@@ -455,7 +486,7 @@ class MaterialsPage(QWidget):
         self.subject.blockSignals(False)
         previous = self.folders.currentItem()
         focus_key = subject if not self.folder_mode else (
-            previous.data(Qt.ItemDataRole.UserRole) if previous else None
+            previous.data(Qt.ItemDataRole.UserRole) if previous else subject
         )
         self.first_subject.setVisible(not subjects)
         self.first_subject.setText("Add your first subject" if workspace is not None else "Create workspace")
@@ -463,9 +494,9 @@ class MaterialsPage(QWidget):
                                "Add a subject to give your PDFs a home." if workspace is not None else
                                "Create an academic year before adding subject PDFs.")
         self.subject_search.setVisible(bool(subjects))
-        cards = [(key, name, (counts or {}).get(key, 0)) for key, name, _ in subjects]
+        cards = [(key, name, counts.get(key, 0)) for key, name, _ in subjects] if counts is not None else []
         signature = (workspace, cards)
-        if getattr(self, "_library_signature", None) != signature:
+        if counts is not None and getattr(self, "_library_signature", None) != signature:
             self._library_signature = signature
             self.folders.clear()
             for key, name, count in cards:

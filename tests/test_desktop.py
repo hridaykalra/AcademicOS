@@ -338,7 +338,7 @@ class DesktopTests(unittest.TestCase):
                 subject_dialog = current_dialog(shell.editor, RecordDialog)
                 subject_dialog.name.setText("Operating Systems")
                 save(subject_dialog)
-                self.wait_for(lambda: shell.is_idle() and shell.syllabus.cards.count() == 1)
+                self.wait_for(lambda: shell.is_idle() and shell.syllabus.subject.currentData() is not None)
                 subject = shell.syllabus.subject.currentData()
                 self.assertTrue(shell.syllabus.pdf_button.isVisible())
                 shell.syllabus.pdf_button.click()
@@ -363,7 +363,7 @@ class DesktopTests(unittest.TestCase):
                 self.wait_for(lambda: shell.is_idle() and shell.syllabus.tree.topLevelItemCount() == 2)
                 self.assertEqual(shell.syllabus.tree.topLevelItem(1).childCount(), 3)
                 self.assertEqual(read_original_pastes(database, subject), [original])
-                self.assertIn("0 of 5", shell.syllabus.cards.item(0).data(Qt.ItemDataRole.AccessibleTextRole))
+                self.assertIn("0 of 5", shell.syllabus.progress.text())
 
                 topic = shell.syllabus.tree.topLevelItem(0).child(0)
                 topic_id = topic.data(0, Qt.ItemDataRole.UserRole)[0]
@@ -685,10 +685,21 @@ class DesktopTests(unittest.TestCase):
                         preview = view.findChild(QDialog, "PdfPreview")
                         self.assertTrue(preview.isVisible())
                         self.assertEqual(preview.windowTitle(), "Diffraction handout.pdf")
+                        self.wait_for(shell.is_idle)
                         reader = preview.findChild(QPdfView).document()
                         self.assertEqual(reader.pageCount(), 1)
                         self.assertIn("Diffraction", reader.getAllText(0).text())
                         QTest.keyClick(preview, Qt.Key.Key_Escape)
+                        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+                        # Closing the preview while the worker is reading must discard delivery.
+                        with patch.object(view, "submit") as pending:
+                            view.open_button.click()
+                            pending_preview = view.findChild(QDialog, "PdfPreview")
+                            self.assertTrue(pending_preview.isVisible())
+                            pending_preview.reject()
+                            read, deliver = pending.call_args.args
+                            deliver(read(), None)
+                            self.assertFalse(pending_preview.isVisible())
 
                 shell.navigation.setCurrentWidget(shell.assignments)
                 self.wait_for(shell.is_idle)

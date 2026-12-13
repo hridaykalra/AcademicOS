@@ -902,8 +902,8 @@ class SyllabusPage(QWidget):
         self.library.setVisible(selection is None)
         self.library_space.setVisible(selection is None)
         self.back.setVisible(selection is not None)
-        signature = (workspace, tuple(coverages))
-        if getattr(self, "_library_signature", None) != signature:
+        signature = (workspace, coverages)
+        if coverages is not None and getattr(self, "_library_signature", None) != signature:
             self._library_signature = signature
             self.cards.blockSignals(True)
             self.cards.clear()
@@ -916,10 +916,10 @@ class SyllabusPage(QWidget):
             self.cards.blockSignals(False)
             self.filter_subjects(self.subject_search.text())
             QTimer.singleShot(0, self.cards.fit)
-        elif selection is not None:
+        elif selection is None and self.last_subject is not None:
             for i in range(self.cards.count()):
                 item = self.cards.item(i)
-                if item.data(Qt.ItemDataRole.UserRole) == selection:
+                if item.data(Qt.ItemDataRole.UserRole) == self.last_subject:
                     self.cards.setCurrentItem(item)
                     break
         if selection is None and self.cards.currentItem():
@@ -953,7 +953,6 @@ class SyllabusPage(QWidget):
         for key, title in units:
             item = QTreeWidgetItem([title])
             item.setToolTip(0, title)
-            self.tree.addTopLevelItem(item)
             item.setData(0, Qt.ItemDataRole.UserRole + 1, ("unit", key))
             unit_items[key] = item
         for key, unit, parent, title, coverage in topics:
@@ -969,6 +968,7 @@ class SyllabusPage(QWidget):
             if leaf:
                 total += 1
                 covered += coverage == "covered"
+        self.tree.addTopLevelItems(list(unit_items.values()))
         for key, item in unit_items.items():
             node = ("unit", key)
             if same_subject and node in previous_units:

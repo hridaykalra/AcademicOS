@@ -1,6 +1,6 @@
 """Shared presentation for structured pages and their contextual actions."""
 
-from PySide6.QtCore import QEvent, QItemSelectionModel, QObject, QSize, Qt
+from PySide6.QtCore import QEvent, QItemSelectionModel, QObject, QSize, QTimer, Qt
 from PySide6.QtWidgets import (
     QBoxLayout, QFrame, QHeaderView, QLabel, QListWidget, QListWidgetItem, QMenu, QPushButton, QSizePolicy, QVBoxLayout, QWidget,
 )
@@ -129,6 +129,8 @@ class SubjectCards(QListWidget):
     def __init__(self, activate):
         super().__init__()
         self.setObjectName("SubjectCards")
+        self.resize_timer = QTimer(self, singleShot=True, interval=16)
+        self.resize_timer.timeout.connect(self.fit)
         self.setViewMode(self.ViewMode.IconMode)
         self.setMovement(self.Movement.Static)
         self.setResizeMode(self.ResizeMode.Adjust)
@@ -174,6 +176,7 @@ class SubjectCards(QListWidget):
         return visible
 
     def fit(self):
+        self.resize_timer.stop()
         width = max(1, self.viewport().width() - 2)
         columns = max(1, width // 255)
         cell_width = width // columns
@@ -184,13 +187,17 @@ class SubjectCards(QListWidget):
         height = max((self.itemWidget(item).layout().heightForWidth(card_width - 4) + 8
                       for item in visible), default=0)
         height = max(80, height)
-        self.setGridSize(QSize(cell_width, height + 8))
+        grid = QSize(cell_width, height + 8)
+        if self.gridSize() != grid:
+            self.setGridSize(grid)
+        hint = QSize(card_width, height)
         for item in visible:
-            item.setSizeHint(QSize(card_width, height))
+            if item.sizeHint() != hint:
+                item.setSizeHint(hint)
         rows = (len(visible) + columns - 1) // columns
         self.setFixedHeight((height + 8) * rows + 4)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        if event.oldSize().width() != event.size().width():
-            self.fit()
+        if event.oldSize().width() != event.size().width() and not self.resize_timer.isActive():
+            self.resize_timer.start()

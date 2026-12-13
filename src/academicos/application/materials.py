@@ -123,12 +123,15 @@ def material_target(profile, row):
 
 
 def read_materials(database, subject=None, search="", *, include_coursework=False,
-                   active_only=False):
+                   active_only=False, subjects_only=False):
     with closing(connect(database)) as db:
         subjects = workspace_subjects(db, active_only)
         keys = {r[0] for r in subjects}
         if subject not in keys:
             subject = subjects[0][0] if subjects else None
+        if subjects_only:
+            result = (subjects, subject, [], [])
+            return (*result, []) if include_coursework else result
         topics = [tuple(r) for r in db.execute("""SELECT t.id,t.title FROM topic t
             JOIN unit u ON u.id=t.unit WHERE u.subject=? AND u.archived=0 AND t.archived=0
             AND NOT EXISTS (SELECT 1 FROM topic p WHERE p.id=t.parent_topic AND p.archived=1)

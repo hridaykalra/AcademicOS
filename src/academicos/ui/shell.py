@@ -58,6 +58,7 @@ class Shell(QMainWindow):
 
     def __init__(self, profile, database):
         super().__init__()
+        self.setProperty("themeContainer", True)
         self.profile = profile
         self.settings_path = Path(profile) / "appearance.json"
         initial = read_preferences(self.settings_path)
@@ -75,7 +76,6 @@ class Shell(QMainWindow):
 
         self.navigation = Navigation()
         self.setCentralWidget(self.navigation)
-        QApplication.instance().installEventFilter(self)
         self.today = TodayPage()
         self.editor = WorkspacePage()
         self.editor.write_requested.connect(self.write)
@@ -105,8 +105,9 @@ class Shell(QMainWindow):
         self.cancel_generation = QPushButton("&Cancel generation")
         self.cancel_generation.hide()
         self.cancel_generation.clicked.connect(self.cancel_plan_generation)
+        self.statusBar().setProperty("themeRoot", True)
         self.statusBar().addPermanentWidget(self.cancel_generation)
-        self.materials = MaterialsPage(profile)
+        self.materials = MaterialsPage(profile, self.submit)
         self.materials.load_requested.connect(self.load_materials)
         self.materials.write_requested.connect(self.write)
         self.materials.subject_requested.connect(lambda: self.add_subject(after=self.open_subject_pdfs))
@@ -258,7 +259,7 @@ class Shell(QMainWindow):
 
     def open_settings(self, section):
         if section == "About AcademicOS":
-            QMessageBox.about(self, section, "AcademicOS 0.13.0\nAn offline academic workspace for your subjects, study plans and PDFs.")
+            QMessageBox.about(self, section, "AcademicOS 0.13.1\nAn offline academic workspace for your subjects, study plans and PDFs.")
             return
         dialog = SettingsDialog(self, self.preferences, self.settings_path, section)
         dialog.preview.connect(self.apply_preferences)
@@ -392,7 +393,7 @@ class Shell(QMainWindow):
         if self.navigation.widget(index) is self.syllabus and self.syllabus.subject.currentData() is not None:
             self.load_syllabus(None)
         elif self.navigation.widget(index) is self.materials and not self.materials.folder_mode:
-            self.materials.show_folders()
+            self.materials.open_library()
 
     def switch_workspace(self, key):
         if key == self.active_workspace:
@@ -544,10 +545,14 @@ class Shell(QMainWindow):
                     after(materials)
 
         workspace = self.active_workspace
+        library = self.materials.folder_mode
         def query():
             database = self.workspace.database
-            data = read_materials(database, subject, search, include_coursework=True, active_only=True)
-            return data, read_pdf_folders(database, data[1]), library_file_counts(database, workspace)
+            data = read_materials(database, subject, search, include_coursework=True, active_only=True,
+                                  subjects_only=library)
+            folders = [] if library else read_pdf_folders(database, data[1])
+            counts = library_file_counts(database, workspace) if library else None
+            return data, folders, counts
 
         self.submit(query, loaded)
 
@@ -689,7 +694,9 @@ class Shell(QMainWindow):
         active = self.active_workspace
         def query():
             syllabus = read_syllabus(database, subject, active_only=True, exact=True)
-            return syllabus, subject_coverages(database, active), read_topic_highlights(database, syllabus[1])
+            if syllabus[1] is None:
+                return syllabus, subject_coverages(database, active), {}
+            return syllabus, None, read_topic_highlights(database, syllabus[1])
 
         self.submit(query, loaded)
 
@@ -772,13 +779,15 @@ class Shell(QMainWindow):
             QEvent.Type.MouseButtonDblClick, QEvent.Type.KeyPress,
             QEvent.Type.KeyRelease, QEvent.Type.ContextMenu, QEvent.Type.Wheel,
         ):
-            if isinstance(watched, QWidget) and (
+            if isinstance(watched, QWidget) and watched.window().objectName() != "PdfPreview" and (
                 watched is self.navigation or self.navigation.isAncestorOf(watched)
             ):
                 return True
         return super().eventFilter(watched, event)
 
     def submit(self, action, callback):
+        if not self.pending_operations:
+            QApplication.instance().installEventFilter(self)
         self.pending_operations += 1
         if not self.statusBar().currentMessage():
             self.statusBar().showMessage("Loading…")
@@ -807,6 +816,7 @@ class Shell(QMainWindow):
     def finish_operation(self, callback, value, error):
         self.pending_operations -= 1
         if self.pending_operations == 0:
+            QApplication.instance().removeEventFilter(self)
             if self.statusBar().currentMessage() == "Loading…":
                 self.statusBar().clearMessage()
         callback(value, error)

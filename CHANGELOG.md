@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.13.1
+
+- Keep the settings editor in place during theme previews and restyle hidden pages on their next visit.
+- Batch syllabus tree updates, coalesce card sizing during window drags, and load library summaries independently of subject details.
+- Show the PDF preview window immediately and load the document on the profile worker. Closing a pending preview discards the result.
+
 ## 0.13.0
 
 - Open the AcademicOS menu to preview themes, tune appearance, arrange Today, or edit keyboard shortcuts. Save your choices or cancel to restore the previous appearance.

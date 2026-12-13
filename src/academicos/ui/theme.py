@@ -1,9 +1,59 @@
 """Palette and shared visual language for the desktop app."""
 
-from PySide6.QtCore import Qt
+from weakref import WeakSet
+
+from shiboken6 import isValid
+
+from PySide6.QtCore import QEvent, QObject, Qt
+from PySide6.QtWidgets import QWidget
 from PySide6.QtGui import QColor, QFont, QPalette
 
 from .preferences import OMARCHY, PRESETS, Preferences, omarchy_colors, omarchy_theme_file
+
+
+class WindowStyles(QObject):
+    """Update visible page roots now and hidden ones when they next appear."""
+
+    def __init__(self, app):
+        super().__init__(app)
+        self.roots = WeakSet()
+        self.sheet = None
+        self.base_sheet = None
+        app.installEventFilter(self)
+
+    def refresh(self, sheet):
+        if self.base_sheet is None:
+            self.base_sheet = sheet
+            self.parent().setStyleSheet(sheet)
+        if sheet != self.sheet:
+            self.sheet = sheet
+            for root in tuple(self.roots):
+                if not isValid(root):
+                    self.roots.discard(root)
+                elif root.isVisible():
+                    self.apply(root)
+
+    def apply(self, root):
+        # Most popups already inherit the current page stylesheet.
+        inherited = self.base_sheet
+        ancestor = root.parentWidget()
+        while ancestor is not None:
+            if ancestor in self.roots and ancestor.styleSheet():
+                inherited = ancestor.styleSheet()
+                break
+            ancestor = ancestor.parentWidget()
+        local = "" if inherited == self.sheet else self.sheet
+        if root.styleSheet() != local:
+            root.setStyleSheet(local)
+
+    def eventFilter(self, widget, event):
+        if event.type() == QEvent.Type.Show and isinstance(widget, QWidget):
+            if widget.property("themeRoot") or (
+                widget.isWindow() and not widget.property("themeContainer")
+            ):
+                self.roots.add(widget)
+                self.apply(widget)
+        return False
 
 
 def luminance(color):
@@ -175,5 +225,6 @@ def apply_theme(app, settings=None):
         QPushButton#BrandName:hover {{ background: {selection}; color: {readable(ink, selection)}; }}
         QStatusBar::item {{ border: none; }}
     """
-    if app.styleSheet() != stylesheet:
-        app.setStyleSheet(stylesheet)
+    if not hasattr(app, "academic_styles"):
+        app.academic_styles = WindowStyles(app)
+    app.academic_styles.refresh(stylesheet)
