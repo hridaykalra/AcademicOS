@@ -1,4 +1,4 @@
-"""The selected workspace's daily checklist."""
+"""Workspace statistics and daily study tasks."""
 
 from PySide6.QtCore import QDate, QSize, Qt, Signal
 from PySide6.QtWidgets import (
@@ -93,6 +93,44 @@ class TaskDialog(QDialog):
 
 
 class TodayPage(QWidget):
+    def __init__(self):
+        super().__init__()
+        layout = QVBoxLayout(self)
+        card, statistics = panel("Statistics")
+        self.summary = label()
+        statistics.addWidget(self.summary)
+        self.values = {}
+        for key, title in (("subjects", "Subjects"), ("coverage", "Topics covered"),
+                           ("due", "Tasks due today"), ("overdue", "Overdue tasks")):
+            row = QHBoxLayout()
+            row.addWidget(label(title), 1)
+            value = label("", "SectionTitle")
+            value.setAccessibleName(title)
+            self.values[key] = value
+            row.addWidget(value)
+            statistics.addLayout(row)
+        layout.addWidget(card)
+        layout.addStretch()
+
+    def refresh(self, workspace, rows, coverage, day):
+        records, active = workspace
+        name = next((record.name for record in records["semester"] if record.id == active), "")
+        self.summary.setText(name or "Create a workspace from the academic year menu to see statistics.")
+        today = day.isoformat()
+        due = [row for row in rows if row["due_date"] == today]
+        covered, total = coverage
+        values = {
+            "subjects": str(sum(subject.parent == active and not subject.archived
+                                for subject in records["subject"])),
+            "coverage": f"{covered} of {total} · {round(100 * covered / total)}%" if total else "No syllabus",
+            "due": f"{sum(row['done'] for row in due)} of {len(due)} complete" if due else "None",
+            "overdue": str(sum(not row["done"] and row["due_date"] < today for row in rows)),
+        }
+        for key, value in values.items():
+            self.values[key].setText(value if active is not None else "—")
+
+
+class StudyTasksPage(QWidget):
     open_workspace = Signal()
     add_subject = Signal()
     paste_syllabus = Signal()

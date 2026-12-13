@@ -49,7 +49,7 @@ from .plans import PlanPage
 from .reports import ReportsPage
 from .syllabus import SyllabusPage
 from .timetable import TimetablePage
-from .today import TaskDialog, TodayPage
+from .today import StudyTasksPage, TaskDialog, TodayPage
 from .workspace import WorkspacePage
 
 
@@ -77,6 +77,7 @@ class Shell(QMainWindow):
         self.navigation = Navigation()
         self.setCentralWidget(self.navigation)
         self.today = TodayPage()
+        self.study_tasks = StudyTasksPage()
         self.editor = WorkspacePage()
         self.editor.write_requested.connect(self.write)
         self.syllabus = SyllabusPage()
@@ -135,6 +136,7 @@ class Shell(QMainWindow):
             (self.assignments,"Assignments","coursework","Study","",False),
             (self.plan,"Study Plan","plan","Study","",False),
             (self.focus,"FocusForge","focus","Study","",False),
+            (self.study_tasks,"Study Tasks","checklist","Study","",False),
             (self.backup,"Backup & data","data","Data","",True),
             (self.coursework,"Coursework","coursework","Extra tools","Manage assignments, practicals and due dates.",True),
             (self.timetable,"Timetable","timetable","Extra tools","Manage weekly classes and mark attendance.",True),
@@ -142,20 +144,20 @@ class Shell(QMainWindow):
         ):
             self.navigation.add_page(page,title,key,group,description,extra=extra)
 
-        self.today.open_workspace.connect(self.add_year)
+        self.study_tasks.open_workspace.connect(self.add_year)
         self.navigation.new_workspace.connect(self.add_year)
-        self.today.add_subject.connect(self.add_subject)
-        self.today.paste_syllabus.connect(self.add_unit)
-        self.today.add_task.connect(self.add_todo)
-        self.today.edit_task.connect(self.edit_task)
-        self.today.delete_task.connect(lambda key: self.write(delete_task, (self.active_workspace, key), None))
-        self.today.task_state.connect(self.set_task_state)
-        self.today.add_suggestion.connect(self.add_syllabus_task)
+        self.study_tasks.add_subject.connect(self.add_subject)
+        self.study_tasks.paste_syllabus.connect(self.add_unit)
+        self.study_tasks.add_task.connect(self.add_todo)
+        self.study_tasks.edit_task.connect(self.edit_task)
+        self.study_tasks.delete_task.connect(lambda key: self.write(delete_task, (self.active_workspace, key), None))
+        self.study_tasks.task_state.connect(self.set_task_state)
+        self.study_tasks.add_suggestion.connect(self.add_syllabus_task)
         self.navigation.rename_workspace.connect(self.rename_active_workspace)
         self.navigation.backup_requested.connect(lambda: self.navigation.setCurrentWidget(self.backup))
-        self.today.plan_requested.connect(lambda: self.navigation.setCurrentWidget(self.plan))
-        self.today.focus_requested.connect(self.open_focus)
-        self.today.block_requested.connect(self.start_plan_block)
+        self.study_tasks.plan_requested.connect(lambda: self.navigation.setCurrentWidget(self.plan))
+        self.study_tasks.focus_requested.connect(self.open_focus)
+        self.study_tasks.block_requested.connect(self.start_plan_block)
         self.editor.subject_requested.connect(self.open_subject)
         self.navigation.currentChanged.connect(self.page_changed)
         self.navigation.period_changed.connect(self.switch_workspace)
@@ -217,7 +219,7 @@ class Shell(QMainWindow):
         if repaint or changed(("sidebar", "sidebar_width", "icon_size", "animation", "spacing")):
             self.navigation.customize(self.preferences)
         if changed(("dashboard", "hidden", "study_tools")):
-            self.today.customize(prefs)
+            self.study_tasks.customize(prefs)
         if changed(("shortcuts",)):
             for key, (_, default) in SHORTCUTS.items():
                 if key not in self.shortcuts:
@@ -346,7 +348,7 @@ class Shell(QMainWindow):
         if workspace is None:
             self.add_year(after=lambda _: self.open_task(row, subject=subject))
             return
-        self.navigate_without_loading(self.today)
+        self.navigate_without_loading(self.study_tasks)
 
         def loaded(choices, error):
             if error:
@@ -373,7 +375,7 @@ class Shell(QMainWindow):
 
     def add_syllabus_task(self, topic):
         def added(_, error):
-            self.today.suggestion_added(topic, error)
+            self.study_tasks.suggestion_added(topic, error)
             if not error:
                 QTimer.singleShot(0, lambda: self.statusBar().showMessage("Topic added to Today", 3500))
         self.write(add_topic_task, (self.active_workspace, topic), added)
@@ -503,7 +505,7 @@ class Shell(QMainWindow):
     def refresh_current_study_page(self):
         if self.navigation.currentWidget() is self.plan:
             self.load_plan()
-        elif self.navigation.currentWidget() is self.today:
+        elif self.navigation.currentWidget() in (self.today, self.study_tasks):
             self.read_workspace()
 
     def open_focus(self, subject=None, topic=None):
@@ -530,7 +532,7 @@ class Shell(QMainWindow):
                 self.statusBar().showMessage(error)
             elif paused:
                 self.load_focus()
-                if self.navigation.currentWidget() is self.today:
+                if self.navigation.currentWidget() in (self.today, self.study_tasks):
                     self.read_workspace()
         self.submit(lambda: self.workspace.write(command, *args), done)
 
@@ -678,7 +680,7 @@ class Shell(QMainWindow):
             self.timetable.load()
         elif self.navigation.widget(index) is self.reports:
             self.open_reports()
-        elif index == 0 or self.navigation.widget(index) is self.editor:
+        elif self.navigation.widget(index) in (self.today, self.study_tasks, self.editor):
             self.read_workspace()
 
     def load_syllabus(self, subject, *, after=None):
@@ -725,7 +727,7 @@ class Shell(QMainWindow):
         self.submit(lambda: topic_history(self.workspace.database, topic), loaded)
 
     def refresh_calendar_day(self):
-        if (self.navigation.currentWidget() is self.today and self.is_idle()
+        if (self.navigation.currentWidget() in (self.today, self.study_tasks) and self.is_idle()
                 and local_day() != self.checklist_date):
             self.read_workspace()
 
@@ -756,7 +758,8 @@ class Shell(QMainWindow):
         self.arm_plan_timer(deadline)
         self.editor.refresh(workspace)
         records,active=workspace
-        self.today.refresh(workspace, daily, coverage, block, focus, day=self.checklist_date)
+        self.today.refresh(workspace, daily[0], coverage, self.checklist_date)
+        self.study_tasks.refresh(workspace, daily, coverage, block, focus, day=self.checklist_date)
         self.active_subjects = [row for row in records["subject"] if row.parent == active and not row.archived]
         if active != self.active_workspace:
             self.active_workspace=active
@@ -938,7 +941,7 @@ class Shell(QMainWindow):
             self.plan.preview = None
             self.syllabus.library_workspace = None
             self.materials.library_workspace = None
-            self.today.workspace = None
+            self.study_tasks.workspace = None
             self.focus.workspace = None
             self.assignments.drafts.clear()
             self.assignments.cancel_edit()

@@ -137,12 +137,12 @@ class SettingsDialog(QDialog):
             field.clicked.connect(lambda checked=False, k=key: self.pick_color(k))
             self.row(themes, label, field, lambda k=key: self.reset_color(k))
         self.refresh_colors()
-        tools = QCheckBox("Show Study Plan and FocusForge on Today")
+        tools = QCheckBox("Show Study Plan and FocusForge on Study Tasks")
         tools.setChecked(self.draft.study_tools)
         tools.toggled.connect(lambda value: self.set_value("study_tools", value))
         self.row(layout, "Study tools", tools, lambda: self.reset("study_tools"))
         self.order = QListWidget()
-        self.order.setAccessibleName("Today sections")
+        self.order.setAccessibleName("Study Tasks sections")
         for key in self.draft.dashboard:
             self.order.addItem(DASHBOARD[key])
             item = self.order.item(self.order.count()-1)
@@ -151,7 +151,7 @@ class SettingsDialog(QDialog):
                 item.setCheckState(Qt.CheckState.Unchecked if key in self.draft.hidden else Qt.CheckState.Checked)
         self.order.setCurrentRow(0)
         self.order.itemChanged.connect(self.dashboard_changed)
-        layout.addRow("Today sections", self.order)
+        layout.addRow("Study Tasks sections", self.order)
         moves = QHBoxLayout()
         for text, offset in (("Move up", -1), ("Move down", 1)):
             button = QPushButton(text)

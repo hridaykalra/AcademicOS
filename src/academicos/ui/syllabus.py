@@ -630,17 +630,6 @@ class SyllabusPage(QWidget):
         self.coverage_feedback.hide()
         layout.addWidget(self.coverage_feedback)
 
-        summary, summary_layout = panel()
-        summary_layout.setContentsMargins(14, 10, 14, 10)
-        self.progress = label("", "SectionTitle")
-        self.meter = QProgressBar()
-        self.meter.setAccessibleName("Syllabus coverage")
-        self.meter.setTextVisible(False)
-        self.meter.setFixedHeight(5)
-        summary_layout.addWidget(self.progress)
-        summary_layout.addWidget(self.meter)
-        layout.addWidget(summary)
-
         outline, outline_layout = panel("Syllabus")
         self.tree = prepare_table(SyllabusTree(), ["Unit or topic"], [], hierarchy=True)
         self.tree.setHeaderHidden(True)
@@ -693,7 +682,6 @@ class SyllabusPage(QWidget):
         detail_layout.addStretch()
         self.detail = ResponsiveSplit(outline, details)
         layout.addWidget(self.detail, 1)
-        self.summary = summary
         self.sync_actions()
 
     @staticmethod
@@ -940,7 +928,6 @@ class SyllabusPage(QWidget):
         self.subject_title.setText(self.subject.currentText())
         for control in (self.subject_title, self.paste_button, self.add_content, self.pdf_button, self.subject_tools):
             control.setVisible(selection is not None)
-        self.summary.setVisible(selection is not None and bool(units))
         self.detail.setVisible(selection is not None and bool(units))
         self.empty_syllabus.setVisible(selection is not None and not units)
         self.tree.blockSignals(True)
@@ -949,7 +936,7 @@ class SyllabusPage(QWidget):
         unit_items = {}
         topic_items = {}
         containers = {parent for _, _, parent, _, _ in topics if parent is not None}
-        covered = total = 0
+        total = 0
         for key, title in units:
             item = QTreeWidgetItem([title])
             item.setToolTip(0, title)
@@ -967,7 +954,6 @@ class SyllabusPage(QWidget):
             topic_items[key] = item
             if leaf:
                 total += 1
-                covered += coverage == "covered"
         self.tree.addTopLevelItems(list(unit_items.values()))
         for key, item in unit_items.items():
             node = ("unit", key)
@@ -986,14 +972,6 @@ class SyllabusPage(QWidget):
                 self.tree.setCurrentItem(items[previous[1]])
         if same_subject:
             self.tree.verticalScrollBar().setValue(scroll_position)
-        if self.subject.currentIndex() < 0:
-            self.progress.setText("Add a subject in Workspace to start its syllabus.")
-        else:
-            self.progress.setText(f"{covered} of {total} topics covered · {round(covered * 100 / total)}%" if total else
-                                  "No tracked topics yet. Select a unit to add topics.")
-        self.meter.setVisible(bool(total))
-        self.meter.setRange(0,max(1,total))
-        self.meter.setValue(covered)
         self.sync_actions()
 
     def selected(self):
