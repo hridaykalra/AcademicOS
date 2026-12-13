@@ -74,7 +74,7 @@ class PlannerWorkflowTests(unittest.TestCase):
                              "session", block["id"])
         self.write(finish, session, Sample(start_at, 10), Sample(start_at + 10, 20), "good", None,
                    None, "Studied rays", True, "finish")
-        self.assertEqual(read_plan(self.database)[-1][0]["status"], "fulfilled")
+        self.assertEqual(read_plan(self.database)[-1][0]["status"], "partial")
 
     def test_committed_miss_and_stale_preview(self):
         proposal = self.preview()

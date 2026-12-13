@@ -6,7 +6,7 @@ import json
 from time import monotonic, time
 
 from .revisions import calendar_zone, rebuild_topic
-from .syllabus import _verify_subject, set_coverage, workspace_subjects
+from .syllabus import _verify_subject, workspace_subjects
 from ..storage.database import connect
 
 
@@ -137,9 +137,8 @@ def finish(db, session, before, now, recall, confidence, difficulty, accomplishm
         if any(value is not None for value in (recall, confidence, difficulty)):
             db.execute("""INSERT INTO outcome(study_session,recall,confidence,experienced_difficulty)
                 VALUES (?,?,?,?)""", (session, recall, confidence, difficulty))
-        if covered and row["topic"] is not None:
-            set_coverage(db, row["topic"], "covered", key + ":coverage", endpoint, session)
-        elif row["topic"] is not None and recall:
+
+        if row["topic"] is not None and recall:
             rebuild_topic(db, row["topic"])
     if row["plan_block"] is not None:
         reconcile_block(db, row["plan_block"], endpoint)
@@ -231,10 +230,7 @@ def reconcile_block(db, block, now):
     focused = db.execute("""SELECT coalesce(sum(f.focused_seconds),0) FROM focus_segment f
         JOIN study_session s ON s.id=f.study_session
         WHERE s.plan_block=? AND s.state='finished'""", (block,)).fetchone()[0]
-    covered = db.execute("""SELECT 1 FROM topic_event e JOIN study_session s ON e.session=s.id
-        WHERE s.plan_block=? AND s.state='finished' AND e.coverage='covered'""",
-        (block,)).fetchone()
-    if focused >= row["end_utc"] - row["start_utc"] or (covered and row["purpose"] == "learn"):
+    if focused >= row["end_utc"] - row["start_utc"]:
         status = "fulfilled"
     elif focused or db.execute("""SELECT 1 FROM study_session WHERE plan_block=?
             AND state='finished'""", (block,)).fetchone():

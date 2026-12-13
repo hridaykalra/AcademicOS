@@ -45,8 +45,8 @@ class ChecklistReviewTests(unittest.TestCase):
             for _ in range(2):
                 write(change_task_state, year, task, True, True)
                 write(append_unit_topics, subject, unit, dialog.draft.outline(), "second", source)
-            self.assertEqual(workspace_coverage(db, year), (1, 4))
-            self.assertEqual(len(topic_history(db, topics[0][0])), 1)
+            self.assertEqual(workspace_coverage(db, year), (0, 4))
+            self.assertEqual(topic_history(db, topics[0][0]), [])
             self.assertEqual(read_original_pastes(db, subject), [source])
             self.assertEqual(read_syllabus(db, subject)[2], units)
         dialog.close()

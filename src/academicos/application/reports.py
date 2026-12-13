@@ -9,7 +9,7 @@ from time import time
 from .revisions import calendar_zone
 from .timetable import attendance_totals, class_occurrences
 from ..domain.calendar import local_minute
-from ..engines.analytics import coverage_changes, revision_consistency, split_focus
+from ..engines.analytics import revision_consistency, split_focus
 from ..storage.database import connect
 
 
@@ -64,14 +64,6 @@ def _focus(db,low,high,first,last,semester,subject,zone):
     }
 
 
-def _outcomes(db,low,high,semester,subject):
-    rows=db.execute("""SELECT e.topic,e.at_utc,e.coverage FROM topic_event e
-        JOIN topic t ON t.id=e.topic JOIN unit u ON u.id=t.unit JOIN subject s ON s.id=u.subject
-        WHERE e.coverage IS NOT NULL AND e.at_utc<? AND (? IS NULL OR s.semester=?)
-        AND (? IS NULL OR s.id=?) ORDER BY e.at_utc,e.id""",(high,semester,semester,subject,subject))
-    return coverage_changes(rows,low)
-
-
 def _revision(db,first,last,today,zone,semester,subject):
     cycles=db.execute("""WITH graded AS (
         SELECT a.id, lead(a.end_utc) OVER (
@@ -122,11 +114,10 @@ def read_report(database,first,last,semester=None,subject=None,now=None):
     with closing(connect(database)) as db:
         db.execute("BEGIN")
         focus=_focus(db,low,high,first,last,semester,subject,zone)
-        coverage=_outcomes(db,low,high,semester,subject)
         reviews=_revision(db,first,last,today,zone,semester,subject)
         attempts=_adherence(db,low,high,now,semester,subject)
         meetings=class_occurrences(db,first,last,semester,include_archived=True,lookup_marks=True)
         attendance=attendance_totals((m for m in meetings if subject is None or m.subject==subject),now)
         names={row["id"]:row["name"] for row in db.execute("SELECT id,name FROM subject")}
-    return {"focus":focus,"coverage":coverage,"reviews":reviews,"attempts":attempts,
+    return {"focus":focus,"reviews":reviews,"attempts":attempts,
             "attendance":[(names[key],counts) for key,counts in sorted(attendance.items())]}

@@ -115,8 +115,6 @@ def _exams(db, semester):
 
 def _active_leaves(db, semester):
     return db.execute("""SELECT t.*, u.position AS unit_position,s.id AS subject,
-        coalesce((SELECT coverage FROM topic_event v WHERE v.topic=t.id AND v.coverage IS NOT NULL
-            ORDER BY v.at_utc DESC,v.id DESC LIMIT 1),'pending') AS coverage,
         r.due_date,r.last_evidence_utc,r.reason
         FROM topic t JOIN unit u ON u.id=t.unit JOIN subject s ON s.id=u.subject
         LEFT JOIN revision_schedule r ON r.topic=t.id
@@ -139,15 +137,11 @@ def _work(db, semester, exams, today, as_of, horizon, zone):
     study = {}
     for row in histories:
         study.setdefault(row["topic"], []).append(row)
-    reopens = {row[0]: row[1] for row in db.execute("""SELECT e.topic,max(e.at_utc)
-        FROM topic_event e JOIN topic t ON e.topic=t.id JOIN unit u ON t.unit=u.id
-        JOIN subject s ON s.id=u.subject WHERE s.semester=? AND e.coverage='pending'
-        GROUP BY e.topic""", (semester,))}
     leaves = _active_leaves(db, semester)
     typical = {}
     for topic in sorted(leaves, key=lambda t: study[t["id"]][0]["end_utc"]
                         if t["id"] in study else 0, reverse=True):
-        if topic["coverage"] == "covered" and topic["id"] in study:
+        if topic["id"] in study:
             totals = typical.setdefault(topic["subject"], [])
             if len(totals) < 10:
                 totals.append(sum(row["focused"] for row in study[topic["id"]]) / 60)
@@ -182,12 +176,11 @@ def _work(db, semester, exams, today, as_of, horizon, zone):
         common = dict(topic=topic, subject=subject, title=row["title"], order=index,
                       cutoff=cutoff, exam=exam_id, importance=row["importance"] or 2,
                       difficulty=difficulty, excluded=tuple(blocked))
-        if row["coverage"] != "covered":
-            totals = typical.get(subject, [])
-            baseline = median(totals) if len(totals) >= 3 else 45
-            estimate = row["estimate_min"] or ceil(baseline * (1, 1.25, 1.5)[difficulty - 1] / 5) * 5
-            minutes = sum(item["focused"] for item in study.get(topic, ())
-                          if item["end_utc"] >= reopens.get(topic, 0)) // 60
+        totals = typical.get(subject, [])
+        baseline = median(totals) if len(totals) >= 3 else 45
+        estimate = row["estimate_min"] or ceil(baseline * (1, 1.25, 1.5)[difficulty - 1] / 5) * 5
+        minutes = sum(item["focused"] for item in study.get(topic, ())) // 60
+        if minutes < estimate:
             candidates.append(Work(**common, purpose="learn", demand=max(10, estimate - minutes),
                                    attention=friction.get(topic, 0) >= 2))
         if row["due_date"]:

@@ -273,9 +273,8 @@ class PlanPage(QWidget):
                 day += " {:02d}:{:02d}".format(*divmod(row["wall_min"], 60))
             subject_leaves = [topic for topic in self.leaves if topic["subject"] == row["subject"]
                               and (row["scope_mode"] == "whole" or topic["id"] in row["topics"])]
-            covered = sum(t["coverage"] == "covered" for t in subject_leaves)
             self.item(self.exams, (row["title"], row["subject_name"], day,
-                                  f"{covered} / {len(subject_leaves)} covered"), row)
+                                  f"{len(subject_leaves)} topics"), row)
         for row in rules:
             kind = row["kind"]
             labels = {"weekly": "Weekly", "add_free": "Extra free", "busy": "Busy"}

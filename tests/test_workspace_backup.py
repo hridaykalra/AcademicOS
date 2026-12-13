@@ -178,9 +178,9 @@ class WorkspaceTests(unittest.TestCase):
         child = write(add_child, subject, "topic", light[0], "Refraction")
         self.assertEqual(read_syllabus(self.database, subject)[3][-1][-1], "pending")
         write(archive_node, subject, "topic", child, "return-to-leaf")
-        self.assertEqual(read_syllabus(self.database, subject)[3][-1][-1], "pending")
+        self.assertEqual(read_syllabus(self.database, subject)[3][-1][-1], "covered")
         self.assertEqual([row[1] for row in topic_history(self.database, light[0])],
-                         ["pending", "covered"])
+                         ["covered"])
 
     def test_export_rejects_a_live_database_destination(self):
         before = self.database.read_bytes()

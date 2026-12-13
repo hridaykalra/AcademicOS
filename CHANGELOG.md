@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.14.0
+
+- Give Today a visual task completion summary and a grid of workspace statistics.
+- Remove syllabus coverage controls, summaries and history from the interface. Text highlights stay independent of task and study outcomes.
+- Use session history for study planning and elapsed focus time for plan completion. Retain legacy records for backup compatibility.
+
 ## 0.13.1
 
 - Keep the settings editor in place during theme previews and restyle hidden pages on their next visit.

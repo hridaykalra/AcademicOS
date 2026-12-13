@@ -43,7 +43,7 @@ class DailyWorkspaceTests(unittest.TestCase):
 
         self.write(set_topic_highlights, [(topic, 2, 7)], True, "light")
         self.assertEqual(read_topic_highlights(self.database, subject), {topic: [(2, 7)]})
-        self.assertEqual(workspace_coverage(self.database, year), (1, 1))
+        self.assertEqual(workspace_coverage(self.database, year), (0, 1))
         self.write(set_topic_highlights, [(topic, 6, 13)], True, "overlap")
         self.write(set_topic_highlights, [(topic, 7, 8)], False, "only-space")
         self.assertEqual(read_topic_highlights(self.database, subject), {topic: [(2, 7), (8, 13)]})
@@ -52,7 +52,7 @@ class DailyWorkspaceTests(unittest.TestCase):
         self.assertEqual(read_topic_highlights(self.database, subject), {topic: [(4, 9), (10, 15)]})
         self.write(set_topic_highlights, [(topic, 4, 9)], False, "remove-first")
         self.assertEqual(read_topic_highlights(self.database, subject), {topic: [(10, 15)]})
-        self.assertEqual(workspace_coverage(self.database, year), (1, 1))
+        self.assertEqual(workspace_coverage(self.database, year), (0, 1))
         self.write(set_topic_highlights, [(topic, 10, 15)], False, "remove-last")
         self.assertEqual(read_topic_highlights(self.database, subject), {})
         self.assertEqual(workspace_coverage(self.database, year), (0, 1))
@@ -82,9 +82,9 @@ class DailyWorkspaceTests(unittest.TestCase):
         self.write(delete_task, first, duplicate)
         self.write(edit_node, subject, "unit", topics[0][1], "Calculus")
         self.write(edit_node, subject, "topic", topic, "Intro to sequences")
-        self.assertEqual(workspace_coverage(self.database, first), (1, 4))
+        self.assertEqual(workspace_coverage(self.database, first), (0, 4))
         self.assertEqual(workspace_coverage(self.database, second), (0, 1))
-        self.assertEqual(subject_coverages(self.database, first)[0], (subject, "Math", 3, 1))
+        self.assertEqual(subject_coverages(self.database, first)[0], (subject, "Math", 3, 0))
 
     def test_paste_boundaries_and_saved_split_preserve_the_old_task_link(self):
         from academicos.domain.outline import draft_pasted_syllabus, parse_outline, split_topic_text

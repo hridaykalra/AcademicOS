@@ -225,7 +225,7 @@ class WorkspacePage(QWidget):
             "course":"Add an academic year under this programme.",
             "academic_year":"Add a teaching period such as a semester or quarter.",
             "semester":"Add subjects to this period or make it active.",
-            "subject":"Open Subjects to add a syllabus and track coverage.",
+            "subject":"Open Subjects to add a syllabus.",
         }[kind])
         for target, button in self.add_buttons.items():
             button.setEnabled(target == "course" or kind == PARENTS[target])
@@ -267,7 +267,7 @@ class WorkspacePage(QWidget):
         self.new_subject.setEnabled(active is not None)
         self.subject_hint.setText("Create a workspace to add subjects." if active is None else
             "Add your first subject, then paste its syllabus." if not self.subjects.topLevelItemCount()
-            else "Open a subject to paste its syllabus or update coverage.")
+            else "Open a subject to paste or edit its syllabus.")
         if selection is None:
             kind, record = self.current()
             selection = (kind, record.id) if record else None

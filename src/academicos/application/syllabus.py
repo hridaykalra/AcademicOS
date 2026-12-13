@@ -181,14 +181,6 @@ def set_topic_highlights(db, selections, highlighted, command_key):
         if after == before:
             continue
         _replace_highlights(db, topic, after)
-        latest = db.execute("""SELECT coverage,command_key FROM topic_event
-            WHERE topic=? AND coverage IS NOT NULL ORDER BY at_utc DESC, id DESC LIMIT 1""",
-                            (topic,)).fetchone()
-        covered = bool(latest and latest["coverage"] == "covered")
-        if after and not covered:
-            set_coverage(db, topic, "covered", f"highlight:{command_key}:{topic}")
-        elif not after and covered and latest["command_key"].startswith("highlight:"):
-            set_coverage(db, topic, "pending", f"highlight:{command_key}:{topic}")
 
 
 def topic_history(database, topic):
@@ -298,11 +290,6 @@ def archive_node(db, subject, kind, key, command_key):
     db.execute(f"""UPDATE plan_block SET status='superseded' WHERE status='scheduled'
         AND topic IN ({affected})""", (key,))
     db.execute(f"UPDATE {table} SET archived=1 WHERE id=?", (key,))
-    if kind == "topic" and row["parent_topic"] is not None:
-        parent = row["parent_topic"]
-        if not db.execute("SELECT 1 FROM topic WHERE parent_topic=? AND archived=0",
-                          (parent,)).fetchone():
-            set_coverage(db, parent, "pending", command_key)
 
 
 def save_note(db, subject, topic, body):
@@ -349,3 +336,14 @@ def subject_coverages(database, semester):
                 AND NOT EXISTS (SELECT 1 FROM topic p WHERE p.id=t.parent_topic AND p.archived=1)
             WHERE s.semester=? AND s.archived=0 GROUP BY s.id ORDER BY s.name,s.id""",(semester,))
         return [tuple(row) for row in rows]
+
+def subject_counts(database, semester):
+    with closing(connect(database)) as db:
+        return [tuple(row) for row in db.execute("""
+            SELECT s.id,s.name,count(t.id)
+            FROM subject s LEFT JOIN unit u ON u.subject=s.id AND u.archived=0
+            LEFT JOIN topic t ON t.unit=u.id AND t.archived=0
+              AND NOT EXISTS (SELECT 1 FROM topic c WHERE c.parent_topic=t.id AND c.archived=0)
+              AND NOT EXISTS (SELECT 1 FROM topic p WHERE p.id=t.parent_topic AND p.archived=1)
+            WHERE s.semester=? AND s.archived=0 GROUP BY s.id ORDER BY s.name,s.id
+        """, (semester,))]

@@ -41,7 +41,7 @@ class StudyTests(unittest.TestCase):
         self.assertEqual(self.write(finish, *args), self.write(finish, *args))
         row = read_study(self.database)[2][0]
         self.assertEqual((row["focused"], row["end_utc"] - row["start_utc"]), (15, 20))
-        self.assertEqual(read_syllabus(self.database, self.subject)[3][0][-1], "covered")
+        self.assertEqual(read_syllabus(self.database, self.subject)[3][0][-1], "pending")
         self.write(correct_focus, session, 12, "Three seconds were setup", Sample(1025, 35))
         self.assertEqual(read_study(self.database)[2][0]["focused"], 12)
 

@@ -49,5 +49,5 @@ class ReportTests(unittest.TestCase):
             report=read_report(db,day,day+timedelta(days=3),term,subject,begin+4*86400)
             self.assertEqual(report["focus"]["days"],{day:20})
             self.assertEqual(report["focus"]["completed"],1)
-            self.assertEqual(report["coverage"]["first"],1)
+            self.assertNotIn("coverage", report)
             self.assertEqual(report["reviews"],(0,1))

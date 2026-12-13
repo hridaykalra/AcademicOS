@@ -23,7 +23,7 @@ def rebuild_topic(db, topic):
     evidence = db.execute("""SELECT 'event:'||e.id AS source,e.at_utc,e.id AS ordinal,
         NULL AS recall,NULL AS confidence,NULL AS difficulty,
         e.coverage='covered' AS covered,e.kind='request_review' AS request
-        FROM topic_event e WHERE e.topic=? AND (e.coverage='covered' OR e.kind='request_review')
+        FROM topic_event e WHERE e.topic=? AND e.kind='request_review'
         AND NOT EXISTS (SELECT 1 FROM outcome o WHERE o.study_session=e.session AND o.recall IS NOT NULL)
         UNION ALL
         SELECT 'session:'||s.id,s.end_utc,s.id,o.recall,o.confidence,o.experienced_difficulty,0,0
@@ -101,7 +101,9 @@ def read_revisions(database, semester=None, limit=-1):
 
 
 def backfill(db):
-    topics = db.execute("""SELECT topic FROM topic_event WHERE coverage='covered'
+    for row in db.execute("SELECT DISTINCT topic FROM revision_decision WHERE active=1 AND reason='First coverage'").fetchall():
+        rebuild_topic(db, row[0])
+    topics = db.execute("""SELECT topic FROM topic_event WHERE kind='request_review'
         UNION SELECT s.topic FROM study_session s JOIN outcome o ON o.study_session=s.id
         WHERE s.topic IS NOT NULL AND s.state='finished' AND o.recall IS NOT NULL
         EXCEPT SELECT topic FROM revision_schedule""").fetchall()

@@ -1,4 +1,4 @@
-"""Syllabus navigation, reviewed text import and coverage actions."""
+"""Syllabus navigation, reviewed text import and text highlighting."""
 
 from datetime import datetime
 import json
@@ -27,7 +27,6 @@ from ..domain.outline import draft_pasted_syllabus, parse_outline, split_topic_t
 from .panels import ResponsiveSplit, SubjectCards, actions_menu, button, install_row_actions, label, panel, prepare_table
 
 
-COVERAGE = {"pending": "Not started", "active": "Studying", "covered": "Covered"}
 HIGHLIGHT_RANGES = Qt.ItemDataRole.UserRole + 2
 
 
@@ -571,7 +570,7 @@ class SyllabusPage(QWidget):
         self.library_workspace = None
         self.library, shelf_layout = panel()
         self.cards = SubjectCards(self.choose_subject)
-        self.cards.setAccessibleName("Subjects and syllabus coverage")
+        self.cards.setAccessibleName("Subjects")
         self.library_hint = label()
         shelf_layout.addWidget(self.library_hint)
         self.first_subject = button("Add your first subject", self.subject_requested.emit, primary=True)
@@ -626,9 +625,9 @@ class SyllabusPage(QWidget):
         self.empty_syllabus, empty = panel("No syllabus yet")
         empty.addWidget(label("Paste your syllabus to turn its units and topics into a checklist."))
         layout.addWidget(self.empty_syllabus)
-        self.coverage_feedback = label()
-        self.coverage_feedback.hide()
-        layout.addWidget(self.coverage_feedback)
+        self.highlight_feedback = label()
+        self.highlight_feedback.hide()
+        layout.addWidget(self.highlight_feedback)
 
         outline, outline_layout = panel("Syllabus")
         self.tree = prepare_table(SyllabusTree(), ["Unit or topic"], [], hierarchy=True)
@@ -653,7 +652,6 @@ class SyllabusPage(QWidget):
         detail_layout.addWidget(self.selection_title)
         detail_layout.addWidget(self.selection_hint)
         self.review = button("Request &review", self.request_review)
-        self.history = button("View topic &history", self.open_history)
         self.more, self.editing = actions_menu(self, (
             ("Rename entry", self.rename_node),
             ("Split topic…", self.split_selected_topic),
@@ -666,7 +664,7 @@ class SyllabusPage(QWidget):
             ("Open in FocusForge", self.open_topic_focus),
         ), "Entry actions")
         self.highlight_entry = self.more.menu().addAction("Highlight", self.toggle_highlight)
-        for control in (self.review, self.history, self.import_button):
+        for control in (self.review, self.import_button):
             control.setParent(self)
             control.hide()
         install_row_actions(self.tree, self.more.menu(),
@@ -683,16 +681,6 @@ class SyllabusPage(QWidget):
         self.detail = ResponsiveSplit(outline, details)
         layout.addWidget(self.detail, 1)
         self.sync_actions()
-
-    @staticmethod
-    def progress_bar(covered, total, name):
-        meter = QProgressBar()
-        meter.setAccessibleName(name)
-        meter.setRange(0, total)
-        meter.setValue(covered)
-        meter.setTextVisible(False)
-        meter.setMaximumHeight(6)
-        return meter
 
     def filter_subjects(self, text):
         matches = self.cards.filter_names(text)
@@ -787,8 +775,8 @@ class SyllabusPage(QWidget):
             return
 
         def saved(_, error):
-            self.coverage_feedback.setText(error or "")
-            self.coverage_feedback.setVisible(bool(error))
+            self.highlight_feedback.setText(error or "")
+            self.highlight_feedback.setVisible(bool(error))
 
         self.write_requested.emit(set_topic_highlights, (selections, highlighted, uuid4().hex), saved)
 
@@ -814,7 +802,7 @@ class SyllabusPage(QWidget):
         item = self.tree.currentItem()
         lines = "\n".join(split_topic_text(item.text(0)))
         result, accepted = QInputDialog.getMultiLineText(
-            self, "Split topic", "Enter one subtopic per line. Coverage will count the new unchecked rows. "
+            self, "Split topic", "Enter one subtopic per line. "
             "The original topic keeps its history and task links.", lines)
         if accepted:
             titles = [line.strip() for line in result.splitlines() if line.strip()]
@@ -825,7 +813,7 @@ class SyllabusPage(QWidget):
         if kind == "topic" and self.selected()[2]:
             answer = QMessageBox.question(
                 self, "Split topic?",
-                "The new subtopic begins pending. Earlier coverage stays in the parent history.",
+                "Add a subtopic to this topic?",
             )
             if answer != QMessageBox.StandardButton.Yes:
                 return
@@ -839,7 +827,7 @@ class SyllabusPage(QWidget):
 
     def archive(self):
         if QMessageBox.question(self, "Archive syllabus entry?",
-                                "This hides the entry and its children from active coverage. "
+                                "This hides the entry and its children from the syllabus. "
                                 "Removing the last subtopic returns its parent to pending."
                                 ) == QMessageBox.StandardButton.Yes:
             kind, key = self.node()
@@ -854,7 +842,7 @@ class SyllabusPage(QWidget):
         if ok:
             self.write_requested.emit(save_note, (self.subject.currentData(), topic, text), None)
 
-    def refresh(self, data, coverages=(), *, workspace=None, highlights=None):
+    def refresh(self, data, counts=(), *, workspace=None, highlights=None):
         subjects, selection, units, topics = data
         highlights = highlights or {}
         if workspace != self.library_workspace:
@@ -864,7 +852,7 @@ class SyllabusPage(QWidget):
         same_subject = selection == self.subject.currentData()
         scroll_position = self.tree.verticalScrollBar().value()
         if not same_subject:
-            self.coverage_feedback.hide()
+            self.highlight_feedback.hide()
         previous = self.node() if same_subject else None
         expanded = {self.tree.topLevelItem(i).data(0, Qt.ItemDataRole.UserRole + 1)
                     for i in range(self.tree.topLevelItemCount()) if self.tree.topLevelItem(i).isExpanded()}
@@ -890,15 +878,14 @@ class SyllabusPage(QWidget):
         self.library.setVisible(selection is None)
         self.library_space.setVisible(selection is None)
         self.back.setVisible(selection is not None)
-        signature = (workspace, coverages)
-        if coverages is not None and getattr(self, "_library_signature", None) != signature:
+        signature = (workspace, counts)
+        if counts is not None and getattr(self, "_library_signature", None) != signature:
             self._library_signature = signature
             self.cards.blockSignals(True)
             self.cards.clear()
-            for key, name, total, covered in coverages:
-                caption = f"{covered} of {total} topics covered · {round(covered * 100 / total)}%" if total else "Add syllabus"
-                meter = self.progress_bar(covered, total, f"{name} syllabus coverage") if total else None
-                item = self.cards.add_card(key, name, caption, meter)
+            for key, name, total in counts:
+                caption = f"{total} topics" if total else "Add syllabus"
+                item = self.cards.add_card(key, name, caption)
                 if key == self.last_subject:
                     self.cards.setCurrentItem(item)
             self.cards.blockSignals(False)
@@ -994,7 +981,6 @@ class SyllabusPage(QWidget):
         self.editing[1].setEnabled(self.can_split_topic())
         self.editing[0].setText("Rename topic…" if topic else "Rename unit…")
         self.more.setEnabled(node is not None)
-        self.history.setEnabled(topic is not None)
         leaf = bool(topic and topic[2])
         self.review.setEnabled(leaf)
         self.sync_highlight_actions()
@@ -1009,7 +995,7 @@ class SyllabusPage(QWidget):
         self.selection_hint.setText(
             "Select syllabus text to highlight the topics it touches." if leaf else
             "Paste topics into this unit or add one from Entry actions." if node and node[0] == "unit" else
-            "Coverage counts the subtopics in this group." if item else
+            "This group contains subtopics." if item else
             "Drag across syllabus text to highlight topics."
         )
 
@@ -1032,28 +1018,6 @@ class SyllabusPage(QWidget):
 
     def request_review(self):
         self.write_requested.emit(request_review, (self.selected()[0], uuid4().hex), None)
-
-    def open_history(self):
-        self.history_requested.emit(self.selected()[0])
-
-    def show_history(self, entries):
-        dialog = QDialog(self)
-        dialog.setWindowTitle("Topic coverage history")
-        dialog.resize(450, 320)
-        layout = QVBoxLayout(dialog)
-        history = QTreeWidget()
-        history.setHeaderLabels(["Date", "Coverage"])
-        for stamp, coverage in entries:
-            date = datetime.fromtimestamp(stamp).astimezone().strftime("%Y-%m-%d %H:%M")
-            history.addTopLevelItem(QTreeWidgetItem([date, COVERAGE[coverage]]))
-        if not entries:
-            layout.addWidget(QLabel("No coverage changes recorded."))
-        layout.addWidget(history)
-        button = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
-        button.rejected.connect(dialog.reject)
-        layout.addWidget(button)
-        dialog.finished.connect(dialog.deleteLater)
-        dialog.open()
 
     def open_paste(self):
         subject=self.subject.currentData()

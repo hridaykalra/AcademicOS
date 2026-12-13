@@ -242,14 +242,10 @@ class ReportsPage(QWidget):
         self.distribution.expandAll()
         self.show_sessions(focus["sessions"])
         self.progress.clear()
-        coverage=result["coverage"]
         met,missed=result["reviews"]
         attempts=result["attempts"]
         count=sum(values[0] for values in attempts.values())
         self.progress.addTopLevelItems([
-            self.item(["First coverage",str(coverage["first"])]),
-            self.item(["Reopened",str(coverage["reopened"])]),
-            self.item(["Covered again",str(coverage["again"])]),
             self.item(["Revision cycles met",f"{met} / {met+missed}" if met+missed else "Unavailable"]),
             self.item(["Plan adherence",f"{attempts['fulfilled'][0]} / {count}" if count else "Unavailable"]),
             *[self.item([status.capitalize(),str(total),duration(planned),duration(focused)])

@@ -2,7 +2,7 @@
 
 from PySide6.QtCore import QDate, QSize, Qt, Signal
 from PySide6.QtWidgets import (
-    QComboBox, QDateEdit, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout,
+    QComboBox, QDateEdit, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QGridLayout,
     QLineEdit, QMessageBox, QProgressBar, QSizePolicy, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
@@ -96,34 +96,50 @@ class TodayPage(QWidget):
     def __init__(self):
         super().__init__()
         layout = QVBoxLayout(self)
-        card, statistics = panel("Statistics")
-        self.summary = label()
-        statistics.addWidget(self.summary)
+        hero, content = panel()
+        hero.setObjectName("StudyHero")
+        self.summary = label("", "HeroTitle")
+        content.addWidget(self.summary)
+        self.date = label("", "DateLabel")
+        content.addWidget(self.date)
+        self.daily = label("", "MetricValue")
+        content.addWidget(self.daily)
+        self.bar = QProgressBar()
+        self.bar.setAccessibleName("Today's task completion")
+        self.bar.setTextVisible(False)
+        self.bar.setFixedHeight(10)
+        content.addWidget(self.bar)
+        layout.addWidget(hero)
+        grid = QGridLayout()
         self.values = {}
-        for key, title in (("subjects", "Subjects"), ("coverage", "Topics covered"),
-                           ("due", "Tasks due today"), ("overdue", "Overdue tasks")):
-            row = QHBoxLayout()
-            row.addWidget(label(title), 1)
-            value = label("", "SectionTitle")
+        for index, (key, title) in enumerate((("subjects", "Subjects"), ("due", "Tasks today"),
+                                            ("overdue", "Overdue"), ("upcoming", "Upcoming"))):
+            card, contents = panel()
+            contents.addWidget(label(title))
+            value = label("", "MetricValue")
             value.setAccessibleName(title)
             self.values[key] = value
-            row.addWidget(value)
-            statistics.addLayout(row)
-        layout.addWidget(card)
+            contents.addWidget(value)
+            grid.addWidget(card, index // 2, index % 2)
+        layout.addLayout(grid)
         layout.addStretch()
 
-    def refresh(self, workspace, rows, coverage, day):
+    def refresh(self, workspace, rows, day):
         records, active = workspace
         name = next((record.name for record in records["semester"] if record.id == active), "")
         self.summary.setText(name or "Create a workspace from the academic year menu to see statistics.")
         today = day.isoformat()
         due = [row for row in rows if row["due_date"] == today]
-        covered, total = coverage
+        done = sum(row["done"] for row in due)
+        self.date.setText(day.strftime("%A, %d %B"))
+        self.daily.setText(f"{done} of {len(due)} tasks complete" if due else "No tasks due today")
+        self.bar.setRange(0, max(1, len(due)))
+        self.bar.setValue(done)
         values = {
             "subjects": str(sum(subject.parent == active and not subject.archived
                                 for subject in records["subject"])),
-            "coverage": f"{covered} of {total} · {round(100 * covered / total)}%" if total else "No syllabus",
-            "due": f"{sum(row['done'] for row in due)} of {len(due)} complete" if due else "None",
+            "upcoming": str(sum(not row["done"] and row["due_date"] > today for row in rows)),
+            "due": str(len(due)),
             "overdue": str(sum(not row["done"] and row["due_date"] < today for row in rows)),
         }
         for key, value in values.items():
@@ -149,14 +165,7 @@ class StudyTasksPage(QWidget):
         top, overview = panel()
         top.setObjectName("StudyHero")
         self.summary = label("", "HeroTitle")
-        self.coverage = label()
-        self.meter = QProgressBar()
-        self.meter.setAccessibleName("Workspace syllabus coverage")
-        self.meter.setTextVisible(False)
-        self.meter.setFixedHeight(6)
         overview.addWidget(self.summary)
-        overview.addWidget(self.coverage)
-        overview.addWidget(self.meter)
         toolbar = QHBoxLayout()
         self.primary = button("Create workspace", self.primary_action, primary=True)
         toolbar.addWidget(self.primary)
@@ -202,19 +211,14 @@ class StudyTasksPage(QWidget):
             ("Open in FocusForge", self.focus_selected),
             ("Edit task…", self.open_selected),
             ("Complete", self.toggle_selected),
-            ("Mark topic covered", self.complete_and_cover),
             ("Delete task…", self.remove_selected),
         ), "Task actions")
-        self.focus_action, _, self.toggle_action, self.cover_action, _ = actions
+        self.focus_action, _, self.toggle_action, _ = actions
         install_row_actions(self.tasks, self.task_actions.menu(),
                             lambda item: bool(item.data(0, Qt.ItemDataRole.UserRole)),
                             self.open_selected)
-        self.covered_status = label("Syllabus topic covered")
-        self.cover_button = button("Complete && mark topic covered", self.complete_and_cover)
         task_controls = QHBoxLayout()
         task_controls.addWidget(self.task_actions)
-        task_controls.addWidget(self.cover_button)
-        task_controls.addWidget(self.covered_status)
         task_controls.addStretch()
         tasks.addLayout(task_controls)
         layout.addWidget(self.checklist)
@@ -273,16 +277,7 @@ class StudyTasksPage(QWidget):
         row = self.selected()
         self.task_actions.setEnabled(bool(row))
         self.focus_action.setEnabled(bool(row and row["can_cover"]))
-        covered = bool(row and row["can_cover"] and row["topic_coverage"] == "covered")
-        can_mark = bool(row and row["can_cover"] and not covered)
-        self.cover_button.setVisible(can_mark)
-        self.cover_action.setVisible(can_mark)
-        self.covered_status.setVisible(covered)
         self.toggle_action.setText("Reopen" if row and row["done"] else "Complete")
-        if row and row["can_cover"]:
-            text = "Mark topic covered" if row["done"] else "Complete && mark topic covered"
-            self.cover_button.setText(text)
-            self.cover_action.setText(text)
 
     def open_selected(self):
         if row := self.selected():
@@ -291,12 +286,8 @@ class StudyTasksPage(QWidget):
     def remove_selected(self):
         row = self.selected()
         if row and QMessageBox.question(self, "Delete task?",
-                f"Remove “{row['title']}” from the checklist? Syllabus coverage is kept.") == QMessageBox.StandardButton.Yes:
+                f"Remove “{row['title']}” from the checklist?") == QMessageBox.StandardButton.Yes:
             self.delete_task.emit(row["id"])
-
-    def complete_and_cover(self):
-        if row := self.selected():
-            self.task_state.emit(row["id"], True, True)
 
     def mark_task(self, item, column):
         row = item.data(0, Qt.ItemDataRole.UserRole)
@@ -324,7 +315,7 @@ class StudyTasksPage(QWidget):
             self.suggestion_feedback.setText(error or f"Added {pending[1]} to Today.")
             self.suggestion_feedback.show()
 
-    def refresh(self, workspace, daily, coverage, block, focus, *, day=None):
+    def refresh(self, workspace, daily, total, block, focus, *, day=None):
         records, active = workspace
         if active != self.workspace:
             self.workspace = active
@@ -334,17 +325,7 @@ class StudyTasksPage(QWidget):
         rows, suggestions = daily
         subjects = [subject for subject in records["subject"] if subject.parent == active and not subject.archived]
         name = next((record.name for record in records["semester"] if record.id == active), "")
-        count, total = coverage
         self.summary.setText(name or "Start with an academic year")
-        self.coverage.setText(
-            f"{count} of {total} topics covered · {round(count * 100 / total)}%" if total else
-            "Add a syllabus to track coverage." if subjects else
-            "Create a workspace for your subjects, tasks, and PDFs." if active is None else
-            "Add your first subject to get started."
-        )
-        self.meter.setVisible(bool(total))
-        self.meter.setRange(0, max(1, total))
-        self.meter.setValue(count)
         options = (("Create workspace", self.open_workspace) if active is None else
                    ("Add your first subject", self.add_subject) if not subjects else ("Add syllabus", self.paste_syllabus))
         self.primary.setText(options[0])

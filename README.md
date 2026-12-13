@@ -19,7 +19,7 @@ cd AcademicOS
 
 1. Choose **Create workspace**, name your academic year, and add your first subject.
 2. Open the subject and choose **Paste syllabus**. Paste your units, choose **Review paste**, edit the topics, and save.
-3. Choose **Add to Today** on a topic. Open **Study Tasks** to see your checklist, or start a timed session in **FocusForge**. When you finish, you can mark the topic covered.
+3. Choose **Add to Today** on a topic. Open **Study Tasks** to see your checklist, or start a timed session in **FocusForge**.
 
 **Today** shows your workspace statistics. Use **PDFs** to store handouts by subject and folder, **Assignments** for deadlines, and **Study Plan** to plan around your availability and exams.
 

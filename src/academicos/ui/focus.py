@@ -39,9 +39,6 @@ class OutcomeDialog(QDialog):
                 for field in advanced:
                     form.setRowVisible(field, visible)
             details.toggled.connect(show_details)
-        self.covered = QCheckBox("Mark topic covered")
-        self.covered.setVisible(has_topic)
-        form.addRow(self.covered)
         self.error = QLabel()
         self.error.setWordWrap(True)
         form.addRow(self.error)
@@ -348,7 +345,7 @@ class FocusPage(QWidget):
             self.write_requested.emit(finish, (
                 session, None, Sample.now(), dialog.recall.currentData(),
                 dialog.confidence.currentData(), dialog.difficulty.currentIndex() or None,
-                dialog.accomplishment.text(), dialog.covered.isChecked(), key,
+                dialog.accomplishment.text(), False, key,
             ), saved)
 
         dialog.accepted.connect(accepted)
@@ -385,7 +382,6 @@ class FocusPage(QWidget):
         row = item.data(0, Qt.ItemDataRole.UserRole)
         dialog = OutcomeDialog(False, self, correction=True)
         dialog.setWindowTitle("Correct learning outcome")
-        dialog.covered.hide()
         dialog.accomplishment.clear()
         dialog.accomplishment.setPlaceholderText("Reason for correction")
         dialog.recall.setCurrentIndex(dialog.recall.findData(row["recall"]))

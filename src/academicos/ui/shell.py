@@ -30,7 +30,7 @@ from ..application.revisions import backfill
 from ..application.plans import expire_blocks, make_preview, next_block_expiry, next_study_block, read_plan
 from ..application.study import Sample, current_focus, read_study, recover, start
 from ..application.syllabus import (
-    read_note, read_original_pastes, read_syllabus, read_topic_highlights, subject_coverages, topic_history, workspace_coverage,
+    read_note, read_original_pastes, read_syllabus, read_topic_highlights, subject_counts,
 )
 from ..application.tasks import add_topic_task, change_task_state, delete_task, local_day, read_tasks, save_task, task_choices
 from ..application.timetable import read_timetable
@@ -83,7 +83,6 @@ class Shell(QMainWindow):
         self.syllabus = SyllabusPage()
         self.syllabus.subject_changed.connect(self.load_syllabus)
         self.syllabus.write_requested.connect(self.write)
-        self.syllabus.history_requested.connect(self.load_history)
         self.syllabus.note_requested.connect(self.load_note)
         self.syllabus.subject_requested.connect(self.add_subject)
         self.syllabus.topic_requested.connect(self.add_syllabus_task)
@@ -131,7 +130,7 @@ class Shell(QMainWindow):
         for page,title,key,group,description,extra in (
             (self.today,"Today","today","Study","",False),
             (self.editor,"Workspace","workspace","Study","",True),
-            (self.syllabus,"Subjects","subjects","Study","Paste syllabus units and track topic coverage.",False),
+            (self.syllabus,"Subjects","subjects","Study","Paste and organize syllabus units.",False),
             (self.materials,"PDFs","materials","Study","",False),
             (self.assignments,"Assignments","coursework","Study","",False),
             (self.plan,"Study Plan","plan","Study","",False),
@@ -261,7 +260,7 @@ class Shell(QMainWindow):
 
     def open_settings(self, section):
         if section == "About AcademicOS":
-            QMessageBox.about(self, section, "AcademicOS 0.13.1\nAn offline academic workspace for your subjects, study plans and PDFs.")
+            QMessageBox.about(self, section, "AcademicOS 0.14.0\nAn offline academic workspace for your subjects, study plans and PDFs.")
             return
         dialog = SettingsDialog(self, self.preferences, self.settings_path, section)
         dialog.preview.connect(self.apply_preferences)
@@ -688,8 +687,8 @@ class Shell(QMainWindow):
             if error:
                 self.statusBar().showMessage(error)
             else:
-                syllabus, coverage, highlights = data
-                self.syllabus.refresh(syllabus, coverage, workspace=self.active_workspace, highlights=highlights)
+                syllabus, counts, highlights = data
+                self.syllabus.refresh(syllabus, counts, workspace=self.active_workspace, highlights=highlights)
                 if after:
                     after(syllabus)
         database = self.workspace.database
@@ -697,7 +696,7 @@ class Shell(QMainWindow):
         def query():
             syllabus = read_syllabus(database, subject, active_only=True, exact=True)
             if syllabus[1] is None:
-                return syllabus, subject_coverages(database, active), {}
+                return syllabus, subject_counts(database, active), {}
             return syllabus, None, read_topic_highlights(database, syllabus[1])
 
         self.submit(query, loaded)
@@ -718,14 +717,6 @@ class Shell(QMainWindow):
                 self.syllabus.show_note(topic, body)
         self.submit(lambda: read_note(self.workspace.database, topic), loaded)
 
-    def load_history(self, topic):
-        def loaded(data, error):
-            if error:
-                self.statusBar().showMessage(error)
-            else:
-                self.syllabus.show_history(data)
-        self.submit(lambda: topic_history(self.workspace.database, topic), loaded)
-
     def refresh_calendar_day(self):
         if (self.navigation.currentWidget() in (self.today, self.study_tasks) and self.is_idle()
                 and local_day() != self.checklist_date):
@@ -740,7 +731,7 @@ class Shell(QMainWindow):
             semester = snapshot[1]
             return (snapshot, read_tasks(self.workspace.database, semester, day, include_all=True),
                     next_block_expiry(self.workspace.database),
-                    workspace_coverage(self.workspace.database, semester),
+                    sum(row[2] for row in subject_counts(self.workspace.database, semester)),
                     next_study_block(self.workspace.database, semester),
                     current_focus(self.workspace.database, semester) if semester is not None else None)
         def loaded(snapshot, error):
@@ -754,12 +745,12 @@ class Shell(QMainWindow):
         if error:
             self.statusBar().showMessage(error)
             return
-        workspace, daily, deadline, coverage, block, focus = snapshot
+        workspace, daily, deadline, topic_count, block, focus = snapshot
         self.arm_plan_timer(deadline)
         self.editor.refresh(workspace)
         records,active=workspace
-        self.today.refresh(workspace, daily[0], coverage, self.checklist_date)
-        self.study_tasks.refresh(workspace, daily, coverage, block, focus, day=self.checklist_date)
+        self.today.refresh(workspace, daily[0], self.checklist_date)
+        self.study_tasks.refresh(workspace, daily, topic_count, block, focus, day=self.checklist_date)
         self.active_subjects = [row for row in records["subject"] if row.parent == active and not row.archived]
         if active != self.active_workspace:
             self.active_workspace=active
