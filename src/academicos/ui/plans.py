@@ -170,9 +170,14 @@ class PlanPage(QWidget):
 
         self.tabs = QTabWidget()
         layout.addWidget(self.tabs, 1)
+        self.setup_space = QWidget()
+        layout.addWidget(self.setup_space, 1)
         agenda_page, self.agenda = self.make_tab("Agenda",
                                                 ("Topic", "Subject", "Starts", "Minutes", "Status"),
                                                 [140, 82, 68, 110], hierarchy=True)
+        self.agenda_empty = label("No study blocks scheduled yet.")
+        agenda_page.insertWidget(0, self.agenda_empty)
+        self.agenda_empty.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
         self.start_button = button("Start in FocusForge", self.start_block)
         self.block_menu, _ = actions_menu(self, (
             ("Pin / unpin", lambda: self.change_block("pin")),
@@ -192,7 +197,10 @@ class PlanPage(QWidget):
             button("Edit exam", lambda: self.edit_selected(self.exams, self.exam_editor)),
             button("Archive exam", self.delete_exam),
         ]
-        self.add_toolbar(exam_page, *self.exam_buttons)
+        self.add_toolbar(exam_page, *self.exam_buttons, above=True)
+        self.no_exams = label("Add an exam date to prioritize its topics in your plan.")
+        exam_page.insertWidget(1, self.no_exams, 0, Qt.AlignmentFlag.AlignTop)
+        exam_page.addStretch()
         self.exams.currentItemChanged.connect(self.update_edit_actions)
 
         hour_page, self.hours = self.make_tab("Study hours", ("Rule", "When", "Start", "End"), [140, 95, 95])
@@ -201,7 +209,10 @@ class PlanPage(QWidget):
             button("Edit hours", lambda: self.edit_selected(self.hours, self.hours_editor)),
             button("Remove hours", self.delete_hours),
         ]
-        self.add_toolbar(hour_page, *self.hour_buttons)
+        self.add_toolbar(hour_page, *self.hour_buttons, above=True)
+        self.no_hours = label("Add a study window to make time available for your plan.")
+        hour_page.insertWidget(1, self.no_hours, 0, Qt.AlignmentFlag.AlignTop)
+        hour_page.addStretch()
         self.hours.currentItemChanged.connect(self.update_edit_actions)
         self.refresh((None, (), (), (), (), ()))
 
@@ -250,7 +261,9 @@ class PlanPage(QWidget):
         self.preview = preview
         for widget in (self.agenda, self.exams, self.hours):
             widget.clear()
-        self.tabs.setVisible(self.semester is not None and bool(self.subjects))
+        show_tabs = self.semester is not None and bool(self.subjects)
+        self.tabs.setVisible(show_tabs)
+        self.setup_space.setVisible(not show_tabs)
         self.has_hours = any(row["kind"] in ("weekly", "add_free") for row in rules)
         self.show_hint()
         self.exam_buttons[0].setEnabled(bool(self.subjects))
@@ -270,6 +283,13 @@ class PlanPage(QWidget):
                 row["weekday"] - 1] if kind == "weekly" else row["local_date"])
             self.item(self.hours, (labels[kind], day, "{:02d}:{:02d}".format(*divmod(row["start_min"], 60)),
                                   "{:02d}:{:02d}".format(*divmod(row["end_min"], 60))), row)
+        for tree, empty, buttons in ((self.exams, self.no_exams, self.exam_buttons),
+                                     (self.hours, self.no_hours, self.hour_buttons)):
+            populated = tree.topLevelItemCount() > 0
+            tree.setVisible(populated)
+            empty.setVisible(not populated)
+            for control in buttons[1:]:
+                control.setVisible(populated)
         self.history_limit = 25
         self.show_preview(preview) if preview else self.render_agenda()
         self.update_edit_actions()
@@ -295,6 +315,8 @@ class PlanPage(QWidget):
         self.save_button.hide()
         self.cancel_button.hide()
         self.history_button.setVisible(len(historical) > self.history_limit)
+        self.agenda.setVisible(bool(self.blocks))
+        self.agenda_empty.setVisible(not self.blocks)
         self.update_agenda_actions()
 
     def add_day_item(self, groups, day, item):
@@ -468,6 +490,9 @@ class PlanPage(QWidget):
         self.message.setText("Unsaved preview · " + (" · ".join(result.conflicts) if result.conflicts else
             f"{len(result.allocations)} proposed blocks. "
             f"{sum(work.demand for work in result.remaining)} minutes unscheduled."))
+        has_entries = self.agenda.topLevelItemCount() > 0
+        self.agenda_empty.setVisible(not has_entries)
+        self.agenda.setVisible(has_entries)
         self.tabs.setCurrentIndex(0)
         self.preview_button.hide()
         self.save_button.show()

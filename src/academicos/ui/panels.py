@@ -173,11 +173,19 @@ class SubjectCards(QListWidget):
     def fit(self):
         width = max(1, self.viewport().width() - 2)
         columns = max(1, width // 255)
-        self.setGridSize(QSize(width // columns, 88))
-        for index in range(self.count()):
-            self.item(index).setSizeHint(QSize(max(1, width // columns - 8), 80))
-        visible = sum(not self.item(index).isHidden() for index in range(self.count()))
-        self.setFixedHeight(88 * ((visible + columns - 1) // columns) + 4)
+        cell_width = width // columns
+        card_width = max(1, cell_width - 8)
+        visible = [self.item(i) for i in range(self.count()) if not self.item(i).isHidden()]
+        # Use the same card height across the grid, including space for
+        # wrapped subject names, larger fonts, and the optional coverage bar.
+        height = max((self.itemWidget(item).layout().heightForWidth(card_width - 4) + 8
+                      for item in visible), default=0)
+        height = max(80, height)
+        self.setGridSize(QSize(cell_width, height + 8))
+        for item in visible:
+            item.setSizeHint(QSize(card_width, height))
+        rows = (len(visible) + columns - 1) // columns
+        self.setFixedHeight((height + 8) * rows + 4)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)

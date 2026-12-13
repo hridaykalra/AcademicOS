@@ -318,7 +318,7 @@ class DesktopTests(unittest.TestCase):
                 if shell.active_workspace is None:
                     shell.today.primary.click()
                 else:
-                    shell.today.workspace_actions[0].trigger()
+                    shell.navigation.workspace_actions[0].trigger()
                 year = current_dialog(shell.editor, YearDialog)
                 year.name.setText(name)
                 save(year)
@@ -332,7 +332,7 @@ class DesktopTests(unittest.TestCase):
                 navigation = shell.navigation
                 self.assertEqual([navigation.list.item(i).text() for i in range(navigation.list.count())],
                                  ["Today", "Subjects", "PDFs", "Assignments", "Study Plan", "FocusForge"])
-                self.assertIs(navigation.period.parentWidget(), navigation.sidebar)
+                self.assertIs(navigation.year_controls.parentWidget(), navigation.sidebar)
                 self.assertFalse(hasattr(navigation, "add_control"))
                 first = create_workspace("2026–2027")
                 shell.today.primary.click()
@@ -383,6 +383,8 @@ class DesktopTests(unittest.TestCase):
                 self.assertEqual(shell.today.selected()["done"], 1)
                 shell.today.cover_button.click()
                 self.wait_for(lambda: shell.navigation.isEnabled() and "1 of 5" in shell.today.coverage.text())
+                self.assertFalse(shell.today.cover_button.isVisible())
+                self.assertTrue(shell.today.covered_status.isVisible())
                 item = shell.today.tasks.currentItem()
                 item.setCheckState(0, Qt.CheckState.Unchecked)
                 self.wait_for(lambda: shell.navigation.isEnabled() and not shell.today.selected()["done"])
@@ -474,7 +476,8 @@ class DesktopTests(unittest.TestCase):
                 shell.materials.open_button.click()
                 self.assertEqual(shell.materials.tree.topLevelItemCount(), 2)
                 shell.materials.tree.setCurrentItem(shell.materials.tree.topLevelItem(0))
-                with patch("academicos.ui.materials.QDesktopServices.openUrl", return_value=True) as opened:
+                with patch("academicos.ui.materials.show_pdf_preview", return_value=False), patch(
+                        "academicos.ui.materials.QDesktopServices.openUrl", return_value=True) as opened:
                     shell.materials.open_button.click()
                     self.assertTrue(Path(opened.call_args.args[0].toLocalFile()).read_bytes().startswith(b"%PDF-"))
                 destination = profile / "Downloaded.pdf"
@@ -579,6 +582,20 @@ class DesktopTests(unittest.TestCase):
                 shell.switch_workspace(first)
                 self.wait_for(lambda: shell.navigation.isEnabled() and page.workspace == first)
                 self.assertEqual(page.list.topLevelItem(0).checkState(0), Qt.CheckState.Checked)
+                item = page.list.topLevelItem(0)
+                with patch("academicos.ui.assignments.check_assignment", side_effect=ValueError("Could not save assignment.")):
+                    item.setCheckState(0, Qt.CheckState.Unchecked)
+                    self.wait_for(shell.navigation.isEnabled)
+                self.assertEqual(item.checkState(0), Qt.CheckState.Checked)
+                self.assertIn("Could not save", page.hint.text())
+                page.list.setCurrentItem(item)
+                page.edit()
+                with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
+                    page.remove()
+                    self.wait_for(lambda: shell.navigation.isEnabled() and page.list.topLevelItemCount() == 0)
+                self.assertIsNone(page.editing)
+                self.assertEqual(page.title.text(), "")
+                self.assertEqual(page.save_button.text(), "Add assignment")
             finally:
                 self.wait_for(shell.navigation.isEnabled)
                 shell.close()
@@ -640,7 +657,17 @@ class DesktopTests(unittest.TestCase):
                 handout.unlink()
                 with patch("academicos.ui.materials.QDesktopServices.openUrl", return_value=True) as opened:
                     view.open_button.click()
-                    self.assertTrue(Path(opened.call_args.args[0].toLocalFile()).is_file())
+                    if opened.called:
+                        self.assertTrue(Path(opened.call_args.args[0].toLocalFile()).is_file())
+                    else:
+                        from PySide6.QtPdfWidgets import QPdfView
+                        preview = view.findChild(QDialog, "PdfPreview")
+                        self.assertTrue(preview.isVisible())
+                        self.assertEqual(preview.windowTitle(), "Diffraction handout.pdf")
+                        reader = preview.findChild(QPdfView).document()
+                        self.assertEqual(reader.pageCount(), 1)
+                        self.assertIn("Diffraction", reader.getAllText(0).text())
+                        QTest.keyClick(preview, Qt.Key.Key_Escape)
 
                 shell.navigation.setCurrentWidget(shell.assignments)
                 self.wait_for(shell.navigation.isEnabled)
@@ -758,9 +785,11 @@ class DesktopTests(unittest.TestCase):
 
                 shell.switch_workspace(second)
                 self.wait_for(lambda: shell.navigation.isEnabled() and shell.active_workspace == second)
+                self.assertIs(shell.navigation.currentWidget(), shell.focus)
+                self.assertTrue(shell.focus.jump_workspace.isVisible())
                 self.assertIsNone(shell.today.next_block)
                 self.assertEqual(shell.today.study_caption.text(), "Study tools")
-                shell.today.plan_button.click()
+                shell.navigation.setCurrentWidget(shell.plan)
                 self.wait_for(shell.navigation.isEnabled)
                 self.assertEqual(shell.plan.semester, second)
                 self.assertEqual(shell.plan.agenda.topLevelItemCount(), 0)

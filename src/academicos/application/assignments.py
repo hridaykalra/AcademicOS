@@ -19,11 +19,15 @@ def save_assignment(db, workspace, key, title):
     if key is None:
         db.execute("INSERT INTO assignment(semester,title) VALUES (?,?)", (workspace, title))
     else:
-        db.execute("UPDATE assignment SET title=? WHERE semester=? AND id=?", (title, workspace, key))
+        updated = db.execute("UPDATE assignment SET title=? WHERE semester=? AND id=?", (title, workspace, key))
+        if not updated.rowcount:
+            raise ValueError("This assignment is no longer in this workspace.")
 
 
 def check_assignment(db, workspace, key, done):
-    db.execute("UPDATE assignment SET done=? WHERE semester=? AND id=?", (int(done), workspace, key))
+    updated = db.execute("UPDATE assignment SET done=? WHERE semester=? AND id=?", (int(done), workspace, key))
+    if not updated.rowcount:
+        raise ValueError("This assignment is no longer in this workspace.")
 
 
 def delete_assignment(db, workspace, key):

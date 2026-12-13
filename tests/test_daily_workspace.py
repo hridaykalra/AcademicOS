@@ -114,6 +114,34 @@ class DailyWorkspaceTests(unittest.TestCase):
         self.assertTrue(material_target(self.profile, read_materials(self.database, other)[-1][0]).is_file())
         self.assertTrue(pdf.is_file())
 
+    def test_same_name_pdf_uploads_are_distinguishable_and_retry_safe(self):
+        from academicos.application.materials import library_file_counts, save_material
+
+        initialize(self.database)
+        year = self.workspace("First")
+        other_year = self.workspace("Second")
+        subject, _ = self.subject(year, "Math", "Limits\n  Sequences")
+        folder = self.write(save_pdf_folder, subject, "Notes")
+        with self.assertRaisesRegex(ValueError, "already exists"):
+            self.write(save_pdf_folder, subject, "notes")
+        files = []
+        for index in range(2):
+            source = self.profile / str(index) / "Lecture.pdf"
+            source.parent.mkdir()
+            write_pdf(source, f"BT /F1 12 Tf 30 700 Td (Week {index}) Tj ET".encode())
+            files.append(source)
+        first, second = self.write(add_pdfs, self.profile, subject, files, folder)
+        self.assertEqual(self.write(add_pdfs, self.profile, subject, files, folder), [])
+        rows = read_materials(self.database, subject)[-1]
+        self.assertEqual([(r["id"], r["title"]) for r in rows], [(first, "Lecture"), (second, "Lecture (2)")])
+        self.assertEqual([material_target(self.profile, r).read_bytes() for r in rows],
+                         [p.read_bytes() for p in files])
+        self.write(save_material, self.profile, first, subject, None, "Week one", "managed", rows[0]["locator"], "")
+        self.assertTrue(all(r["pdf_folder"] == folder for r in read_materials(self.database, subject)[-1]))
+        self.assertEqual(len(self.write(add_pdfs, self.profile, subject, files[:1])), 1)
+        self.assertEqual(library_file_counts(self.database, year), {subject: 3})
+        self.assertEqual(library_file_counts(self.database, other_year), {})
+
     def test_upgrade_copies_existing_coursework_into_checklist(self):
         from academicos.application.coursework import save_coursework
 

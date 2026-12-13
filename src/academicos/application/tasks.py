@@ -53,13 +53,19 @@ def add_topic_task(db, workspace, topic, day=None):
 
 
 def change_task_state(db,workspace,key,done,cover=False):
-    row=db.execute("SELECT topic FROM daily_task WHERE id=? AND semester=?",(key,workspace)).fetchone()
+    row=db.execute("""SELECT d.topic,
+        (SELECT e.coverage FROM topic_event e WHERE e.topic=d.topic AND e.coverage IS NOT NULL
+         ORDER BY e.at_utc DESC,e.id DESC LIMIT 1) AS coverage
+        FROM daily_task d WHERE d.id=? AND d.semester=?""",(key,workspace)).fetchone()
     if row is None:
         raise ValueError("This task is no longer available.")
     if done and cover:
         if row["topic"] is None:
             raise ValueError("This task has no syllabus topic.")
-        set_coverage(db,row["topic"],"covered",uuid4().hex)
+        if row["coverage"] != "covered":
+            set_coverage(db,row["topic"],"covered",uuid4().hex)
+        else:
+            active_leaf_subject(db, row["topic"])
     db.execute("UPDATE daily_task SET done=? WHERE id=?",(int(done),key))
 
 
@@ -71,6 +77,8 @@ def read_tasks(database,workspace,day=None, *, include_all=False):
     day=(day or local_day()).isoformat()
     with closing(connect(database)) as db:
         tasks=[dict(row) for row in db.execute("""SELECT d.*,s.name AS subject_name,t.title AS topic_name,u.title AS unit_title,
+          (SELECT e.coverage FROM topic_event e WHERE e.topic=d.topic AND e.coverage IS NOT NULL
+           ORDER BY e.at_utc DESC,e.id DESC LIMIT 1) AS topic_coverage,
           CASE WHEN current_topic.id IS NOT NULL AND u.archived=0 AND s.archived=0
              AND NOT EXISTS (SELECT 1 FROM topic c WHERE c.parent_topic=t.id AND c.archived=0)
              AND NOT EXISTS (SELECT 1 FROM topic p WHERE p.id=t.parent_topic AND p.archived=1)

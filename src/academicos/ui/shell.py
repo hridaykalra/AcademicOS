@@ -21,7 +21,7 @@ from ..adapters.ical import render_calendar, write_calendar
 from ..application.assignments import read_assignments
 from ..application.calendar_export import calendar_items
 from ..application.coursework import deliver_coursework_reminders, read_coursework
-from ..application.materials import download_pdf, read_materials, read_pdf_folders
+from ..application.materials import download_pdf, library_file_counts, read_materials, read_pdf_folders
 from ..application.reports import read_report, report_options
 from ..application.revisions import backfill
 from ..application.plans import expire_blocks, make_preview, next_block_expiry, next_study_block, read_plan
@@ -83,7 +83,7 @@ class Shell(QMainWindow):
         self.focus.write_requested.connect(self.write)
         self.focus.checkpoint_requested.connect(self.focus_checkpoint)
         self.focus.setup_requested.connect(self.add_subject)
-        self.focus.workspace_requested.connect(lambda key: self.switch_workspace(key, keep_focus=True))
+        self.focus.workspace_requested.connect(self.switch_workspace)
         self.plan = PlanPage()
         self.plan.write_requested.connect(self.write)
         self.plan.preview_requested.connect(self.preview_plan)
@@ -132,7 +132,7 @@ class Shell(QMainWindow):
             self.navigation.add_page(page,title,key,group,description,extra=extra)
 
         self.today.open_workspace.connect(self.add_year)
-        self.today.new_workspace.connect(self.add_year)
+        self.navigation.new_workspace.connect(self.add_year)
         self.today.add_subject.connect(self.add_subject)
         self.today.paste_syllabus.connect(self.add_unit)
         self.today.add_task.connect(self.add_todo)
@@ -140,8 +140,8 @@ class Shell(QMainWindow):
         self.today.delete_task.connect(lambda key: self.write(delete_task, (self.active_workspace, key), None))
         self.today.task_state.connect(self.set_task_state)
         self.today.add_suggestion.connect(self.add_syllabus_task)
-        self.today.rename_workspace.connect(self.rename_active_workspace)
-        self.today.backup_requested.connect(lambda: self.navigation.setCurrentWidget(self.backup))
+        self.navigation.rename_workspace.connect(self.rename_active_workspace)
+        self.navigation.backup_requested.connect(lambda: self.navigation.setCurrentWidget(self.backup))
         self.today.plan_requested.connect(lambda: self.navigation.setCurrentWidget(self.plan))
         self.today.focus_requested.connect(self.open_focus)
         self.today.block_requested.connect(self.start_plan_block)
@@ -290,11 +290,9 @@ class Shell(QMainWindow):
         elif self.navigation.widget(index) is self.materials and not self.materials.folder_mode:
             self.materials.show_folders()
 
-    def switch_workspace(self, key, *, keep_focus=False):
+    def switch_workspace(self, key):
         if key == self.active_workspace:
             return
-        if not keep_focus and self.navigation.currentWidget() is self.focus:
-            self.navigate_without_loading(self.today)
 
         def selected(_, error):
             if error:
@@ -434,15 +432,16 @@ class Shell(QMainWindow):
             if error:
                 self.statusBar().showMessage(error)
             else:
-                materials, folders = data
-                self.materials.refresh(materials, folders, workspace=self.active_workspace)
+                materials, folders, counts = data
+                self.materials.refresh(materials, folders, counts=counts, workspace=self.active_workspace)
                 if after:
                     after(materials)
 
+        workspace = self.active_workspace
         def query():
             database = self.workspace.database
             data = read_materials(database, subject, search, include_coursework=True, active_only=True)
-            return data, read_pdf_folders(database, data[1])
+            return data, read_pdf_folders(database, data[1]), library_file_counts(database, workspace)
 
         self.submit(query, loaded)
 
@@ -641,8 +640,6 @@ class Shell(QMainWindow):
         self.arm_plan_timer(deadline)
         self.editor.refresh(workspace)
         records,active=workspace
-        if active != self.active_workspace:
-            self.today.suggestion_feedback.hide()
         self.today.refresh(workspace, daily, coverage, block, focus, day=self.checklist_date)
         self.active_subjects = [row for row in records["subject"] if row.parent == active and not row.archived]
         if active != self.active_workspace:
@@ -802,10 +799,18 @@ class Shell(QMainWindow):
                 self.statusBar().showMessage(error)
                 return
             self.workspace = Workspace(path)
+            # Restored databases can reuse IDs from the previous profile.
+            self.active_workspace = None
+            self.plan.preview = None
+            self.syllabus.library_workspace = None
+            self.materials.library_workspace = None
+            self.today.workspace = None
+            self.focus.workspace = None
             self.assignments.drafts.clear()
             self.assignments.cancel_edit()
             self.focus.anchor = None
             def recovered(_, error):
+                self.navigate_without_loading(self.today)
                 self.statusBar().showMessage(error or "Backup restored.")
                 self.read_workspace()
             def repair():

@@ -8,6 +8,9 @@ from PySide6.QtWidgets import (
 )
 
 
+from .panels import actions_menu
+
+
 # Draw the small navigation symbols using the same line weight throughout.
 LINES = {
     "today": (((3,9),(10,3),(17,9)),((5,8),(5,17),(15,17),(15,8)),((8,17),(8,12),(12,12),(12,17))),
@@ -49,6 +52,9 @@ def nav_icon(key, color, size=20):
 class Navigation(QWidget):
     currentChanged=Signal(int)
     period_changed=Signal(int)
+    new_workspace = Signal()
+    rename_workspace = Signal()
+    backup_requested = Signal()
 
     def __init__(self,parent=None):
         super().__init__(parent)
@@ -89,14 +95,32 @@ class Navigation(QWidget):
         self.list.currentItemChanged.connect(self._navigate)
         self.period_label=QLabel("Academic year")
         self.period_label.setObjectName("SidebarLabel")
-        rail.addWidget(self.period_label)
+        self.year_heading = QHBoxLayout()
+        self.year_heading.addWidget(self.period_label, 1)
+        rail.addLayout(self.year_heading)
         self.period=QComboBox()
         self.period.setAccessibleName("Active workspace")
         self.period.setMinimumContentsLength(1)
         self.period.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.period.activated.connect(self._select_period)
         self.rail = rail
-        rail.addWidget(self.period)
+        self.year_controls = QWidget()
+        self.year_row = year_row = QHBoxLayout(self.year_controls)
+        year_row.setContentsMargins(0, 0, 0, 0)
+        year_row.setSpacing(4)
+        year_row.addWidget(self.period, 1)
+        options, self.workspace_actions = actions_menu(self, (
+            ("New workspace…", self.new_workspace.emit),
+            ("Rename workspace…", self.rename_workspace.emit),
+            ("Backup and restore…", self.backup_requested.emit),
+        ), "⋯")
+        options.setObjectName("WorkspaceMenu")
+        options.setAccessibleName("Workspace options")
+        options.setToolTip("Workspace options")
+        options.setFixedWidth(38)
+        self.workspace_menu = options
+        self.year_heading.addWidget(options)
+        rail.addWidget(self.year_controls)
         rail.addWidget(self.list,1)
         outer.addWidget(self.sidebar)
 
@@ -161,7 +185,7 @@ class Navigation(QWidget):
         self.period.blockSignals(True)
         self.period.clear()
         if not periods or active is None:
-            self.period.addItem("Choose a workspace",None)
+            self.period.addItem("Choose a workspace" if periods else "No workspace yet", None)
         for name,key in periods:
             self.period.addItem(name,key)
         index=self.period.findData(active)
@@ -169,6 +193,7 @@ class Navigation(QWidget):
         self.period.setToolTip(self.period.currentText())
         self.fit_period()
         self.period.setEnabled(bool(periods))
+        self.workspace_actions[1].setVisible(active is not None)
         self.period.blockSignals(False)
 
     def fit_period(self):
@@ -206,12 +231,14 @@ class Navigation(QWidget):
         self.brand.setVisible(not compact)
         self.period_label.setVisible(not compact)
         if compact:
-            self.header.addWidget(self.period)
+            self.year_row.addWidget(self.workspace_menu)
+            self.header.addWidget(self.year_controls)
             self.period.setMaximumWidth(235)
         else:
-            self.rail.insertWidget(self.rail.indexOf(self.period_label) + 1, self.period)
+            self.year_heading.addWidget(self.workspace_menu)
+            self.rail.insertWidget(self.rail.indexOf(self.list), self.year_controls)
             self.period.setMaximumWidth(16777215)
         self.fit_period()
-        self.period.show()
+        self.year_controls.show()
         for _,item,title in self.entries:
             item.setText("" if compact else title)

@@ -33,6 +33,12 @@ def parse_outline(text: str) -> tuple[OutlineRow, ...]:
     return tuple(rows)
 
 
+UNIT_HEADING = re.compile(
+    r"^(?:unit|module|chapter)\s*[-–—:]?\s*(?:\d+|[ivxlcdm]+)\b", re.I
+)
+LIST_MARKER = re.compile(r"^\s*(?:\d+[.)]\s+|[-*]\s+|[•▪●]\s*)")
+
+
 PROTECTED_PERIOD = re.compile(
     r"(?i)\b(?:[a-z](?:\.[a-z])+|vs|etc|approx|fig|no|dr|mr|mrs|prof)\.|(?<=\d)\.(?=\d)"
 )
@@ -40,7 +46,7 @@ PROTECTED_PERIOD = re.compile(
 
 def split_topic_text(text: str) -> list[str]:
     """Suggest checklist boundaries while preserving common technical punctuation."""
-    text = re.sub(r"^\s*(?:\d+[.)]\s+|[-*•]\s+)", "", text)
+    text = LIST_MARKER.sub("", text, count=1)
     protected = {index for match in PROTECTED_PERIOD.finditer(text)
                  for index in range(match.start(), match.end()) if text[index] == "."}
     topics = []
@@ -52,6 +58,8 @@ def split_topic_text(text: str) -> list[str]:
         elif brackets and char == {"(": ")", "[": "]", "{": "}"}[brackets[-1]]:
             brackets.pop()
         if not brackets and char in ",;." and index not in protected:
+            if char == "," and text[index - 1:index].isdigit() and text[index + 1:index + 2].isdigit():
+                continue
             if char == "." and index + 1 < len(text) and not text[index + 1].isspace():
                 continue
             title = text[start:index].strip()
@@ -67,19 +75,24 @@ def draft_pasted_syllabus(text: str) -> str:
     """Turn unit headings and topic lines into the editor's indentation format."""
     if len(text) > 1_000_000:
         raise ValueError("Paste no more than one million characters at a time.")
-    heading = re.compile(r"^(?:unit|module|chapter)\s*[-–]?\s*(?:\d+|[ivxlcdm]+)\b",re.I)
     rows = []
     inside_unit = False
     for raw in text.splitlines():
         line = raw.strip()
         if not line:
             continue
-        if heading.match(line):
-            rows.append(line)
+        heading = LIST_MARKER.sub("", line, count=1)
+        if UNIT_HEADING.match(heading):
+            rows.append(heading)
             inside_unit = True
         else:
+            topics = split_topic_text(line)
+            if not topics:
+                continue
             if not inside_unit:
                 rows.append("Unsorted topics")
                 inside_unit = True
-            rows.extend("  " + topic for topic in split_topic_text(line))
+            rows.extend("  " + topic for topic in topics)
+        if len(rows) > 10_000:
+            raise ValueError("Paste at most 10,000 units and topics at a time.")
     return "\n".join(rows)

@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..application.syllabus import (
-    accept_outline, add_child, archive_node, edit_node, move_node, save_note, set_coverage, split_topic,
+    accept_outline, add_child, append_unit_topics, archive_node, edit_node, move_node, save_note, set_coverage, split_topic,
 )
 from ..application.revisions import request_review
 from ..application.workspace import archive_record, rename_subject
@@ -278,18 +278,25 @@ class SyllabusDraft(QTreeWidget):
 
 
 class PasteSyllabusDialog(QDialog):
-    def __init__(self, parent):
+    def __init__(self, parent, *, subject_name="", unit_title=None):
         super().__init__(parent)
-        self.setWindowTitle("Paste syllabus")
+        self.unit_title = unit_title
+        self.setWindowTitle("Paste topics" if unit_title is not None else "Paste syllabus")
         self.resize(650, 570)
         layout = QVBoxLayout(self)
+        if subject_name:
+            destination = f"{subject_name} / {unit_title}" if unit_title is not None else subject_name
+            layout.addWidget(label(destination, "SectionTitle"))
         self.original = QPlainTextEdit()
         self.original.setAccessibleName("Original syllabus text")
         self.original.setPlaceholderText("UNIT I: Introduction\nOperating system basics\nSystem calls\n\nUNIT II: Processes\nCPU scheduling")
+        if unit_title is not None:
+            self.original.setPlaceholderText("Paste the topics for this unit here.")
         self.original.textChanged.connect(self.invalidate_preview)
         layout.addWidget(self.original)
-        layout.addWidget(button("Review paste", self.review))
-        self.instructions = label("Double-click a name to edit it. Press Enter to insert a topic.")
+        layout.addWidget(button("Review paste", self.review), 0, Qt.AlignmentFlag.AlignLeft)
+        self.instructions = label("Double-click a topic to edit it. Press Enter to insert a topic." if unit_title
+                                  else "Double-click a name to edit it. Press Enter to insert a topic.")
         layout.addWidget(self.instructions)
         self.draft = SyllabusDraft()
         self.draft.setEnabled(False)
@@ -301,6 +308,10 @@ class PasteSyllabusDialog(QDialog):
             ("Move to unit…", self.draft.move_topic),
             ("Remove row", self.draft.remove_row),
         ), "Edit preview")
+        if unit_title is not None:
+            self.row_actions[0].setVisible(False)
+            self.row_actions[3].setVisible(False)
+        self.draft.currentItemChanged.connect(self.update_row_actions)
         self.row_tools.setEnabled(False)
         layout.addWidget(self.row_tools, 0, Qt.AlignmentFlag.AlignLeft)
         self.error = label()
@@ -308,10 +319,18 @@ class PasteSyllabusDialog(QDialog):
         self.controls = QDialogButtonBox(QDialogButtonBox.StandardButton.Save |
                                          QDialogButtonBox.StandardButton.Cancel)
         self.save_button = self.controls.button(QDialogButtonBox.StandardButton.Save)
+        self.save_button.setText("Add topics" if unit_title is not None else "Add syllabus")
         self.save_button.setEnabled(False)
         self.controls.accepted.connect(self.save)
         self.controls.rejected.connect(self.reject)
         layout.addWidget(self.controls)
+
+    def update_row_actions(self, item, *_):
+        unit = item.parent() if item is not None else None
+        self.row_actions[1].setEnabled(item is not None)
+        self.row_actions[2].setEnabled(unit is not None and unit.indexOfChild(item) > 0)
+        self.row_actions[3].setEnabled(unit is not None and self.draft.topLevelItemCount() > 1)
+        self.row_actions[4].setEnabled(item is not None and (self.unit_title is None or unit is not None))
 
     def add_unit(self):
         item = self.draft.row(None, "")
@@ -327,6 +346,11 @@ class PasteSyllabusDialog(QDialog):
             draft = draft_pasted_syllabus(self.original.toPlainText())
             if not draft:
                 raise ValueError("Paste your syllabus first.")
+            if self.unit_title is not None:
+                lines = draft.splitlines()
+                if len(lines) < 2 or any(not line.startswith("  ") for line in lines[1:]):
+                    raise ValueError("Paste topics for one unit. Use Paste syllabus to add multiple units.")
+                draft = "\n".join([self.unit_title, *lines[1:]])
         except ValueError as error:
             self.error.setText(str(error))
             return
@@ -336,6 +360,9 @@ class PasteSyllabusDialog(QDialog):
                                     ) != QMessageBox.StandardButton.Yes:
                 return
         self.draft.set_outline(draft)
+        if self.unit_title is not None:
+            heading = self.draft.topLevelItem(0)
+            heading.setFlags(heading.flags() & ~Qt.ItemFlag.ItemIsEditable)
         self.reviewed_outline = self.draft.outline()
         self.draft.setEnabled(True)
         self.row_tools.setEnabled(True)
@@ -348,7 +375,9 @@ class PasteSyllabusDialog(QDialog):
             if any(not item.text(0).strip() for item in self.draft.findItems(
                     "*", Qt.MatchFlag.MatchWildcard | Qt.MatchFlag.MatchRecursive)):
                 raise ValueError("Name or remove the empty rows before saving.")
-            parse_outline(self.draft.outline())
+            rows = parse_outline(self.draft.outline())
+            if self.unit_title is not None and len(rows) < 2:
+                raise ValueError("Add at least one topic to this unit.")
         except ValueError as error:
             self.error.setText(str(error))
             return
@@ -472,6 +501,7 @@ class SyllabusPage(QWidget):
             ("Move down", lambda: self.move(1)),
             ("Remove entry", self.archive),
             ("Add to Today", self.add_selected_topic),
+            ("Paste topics into unit…", self.paste_unit_topics),
             ("Open in FocusForge", self.open_topic_focus),
         ), "Entry actions")
         for control in (self.change, self.review, self.history, self.import_button):
@@ -482,6 +512,8 @@ class SyllabusPage(QWidget):
                             self.rename_node)
         self.add_today = button("Add to Today", self.add_selected_topic)
         detail_layout.addWidget(self.add_today)
+        self.paste_topics_button = button("Paste topics", self.paste_unit_topics)
+        detail_layout.addWidget(self.paste_topics_button)
         self.study_topic = button("Open in FocusForge", self.open_topic_focus)
         detail_layout.addWidget(self.study_topic)
         detail_layout.addWidget(self.more)
@@ -640,6 +672,13 @@ class SyllabusPage(QWidget):
         previous = self.node() if same_subject else None
         expanded = {self.tree.topLevelItem(i).data(0, Qt.ItemDataRole.UserRole + 1)
                     for i in range(self.tree.topLevelItemCount()) if self.tree.topLevelItem(i).isExpanded()}
+        expanded_topics = set()
+        for index in range(self.tree.topLevelItemCount()):
+            unit_item = self.tree.topLevelItem(index)
+            for child in range(unit_item.childCount()):
+                topic_item = unit_item.child(child)
+                if topic_item.isExpanded():
+                    expanded_topics.add(topic_item.data(0, Qt.ItemDataRole.UserRole + 1))
         previous_units = {self.tree.topLevelItem(i).data(0, Qt.ItemDataRole.UserRole + 1)
                           for i in range(self.tree.topLevelItemCount())}
         self.subject.blockSignals(True)
@@ -723,6 +762,10 @@ class SyllabusPage(QWidget):
                 item.setExpanded(node in expanded)
             else:
                 item.setExpanded(total <= 30)
+        if same_subject:
+            for _, key in expanded_topics:
+                if key in topic_items:
+                    topic_items[key].setExpanded(True)
         self.tree.blockSignals(False)
         if previous:
             items = unit_items if previous[0] == "unit" else topic_items
@@ -732,7 +775,7 @@ class SyllabusPage(QWidget):
             self.progress.setText("Add a subject in Workspace to start its syllabus.")
         else:
             self.progress.setText(f"{covered} of {total} topics covered · {round(covered * 100 / total)}%" if total else
-                                  "Add syllabus")
+                                  "No tracked topics yet. Select a unit to add topics.")
         self.meter.setVisible(bool(total))
         self.meter.setRange(0,max(1,total))
         self.meter.setValue(covered)
@@ -748,6 +791,11 @@ class SyllabusPage(QWidget):
         for action in self.editing:
             action.setEnabled(node is not None)
         item = self.tree.currentItem()
+        if item is not None:
+            parent = item.parent() or self.tree.invisibleRootItem()
+            position = parent.indexOfChild(item)
+            self.editing[3].setEnabled(position > 0)
+            self.editing[4].setEnabled(position + 1 < parent.childCount())
         self.editing[2].setEnabled(bool(node and node[0] == "unit"))
         self.editing[1].setVisible(bool(topic))
         self.editing[1].setEnabled(self.can_split_topic())
@@ -758,14 +806,17 @@ class SyllabusPage(QWidget):
         for control in (self.change, self.coverage, self.review):
             control.setEnabled(leaf)
         self.selection_title.setText(item.text(0) if item else "Choose a syllabus entry")
-        for action in self.editing[-2:]:
+        self.editing[-2].setVisible(bool(node and node[0] == "unit"))
+        for action in (self.editing[-3], self.editing[-1]):
             action.setVisible(leaf)
+        self.paste_topics_button.setVisible(bool(node and node[0] == "unit"))
         self.add_today.setVisible(leaf)
         self.study_topic.setVisible(leaf)
         self.more.setVisible(node is not None)
         self.selection_hint.setText(
             "Use the Covered checkbox in the syllabus." if leaf else
-            "Use Entry actions to add or edit topics." if item else
+            "Paste topics into this unit or add one from Entry actions." if node and node[0] == "unit" else
+            "Coverage counts the subtopics in this group." if item else
             "Choose a topic to add it to Today."
         )
         if topic:
@@ -819,7 +870,15 @@ class SyllabusPage(QWidget):
         subject=self.subject.currentData()
         if subject is None:
             return
-        dialog = PasteSyllabusDialog(self)
+        self.show_paste(subject)
+
+    def paste_unit_topics(self):
+        node = self.node()
+        if node and node[0] == "unit":
+            self.show_paste(self.subject.currentData(), unit=node[1], title=self.tree.currentItem().text(0))
+
+    def show_paste(self, subject, *, unit=None, title=None):
+        dialog = PasteSyllabusDialog(self, subject_name=self.subject.currentText(), unit_title=title)
         key = uuid4().hex
         def accepted():
             def saved(_, error):
@@ -828,9 +887,11 @@ class SyllabusPage(QWidget):
                     dialog.open()
                 else:
                     dialog.deleteLater()
-            self.write_requested.emit(accept_outline,
-                                      (subject, dialog.draft.outline(), key, dialog.original.toPlainText()),
-                                      saved)
+            payload = (dialog.draft.outline(), key, dialog.original.toPlainText())
+            if unit is None:
+                self.write_requested.emit(accept_outline, (subject, *payload), saved)
+            else:
+                self.write_requested.emit(append_unit_topics, (subject, unit, *payload), saved)
         dialog.accepted.connect(accepted)
         dialog.rejected.connect(dialog.deleteLater)
         dialog.open()

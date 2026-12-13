@@ -79,6 +79,10 @@ class FocusPage(QWidget):
         fields = QFormLayout()
         self.subject = QComboBox()
         self.topic = QComboBox()
+        for chooser in (self.subject, self.topic):
+            chooser.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+            chooser.setMinimumContentsLength(14)
+            chooser.currentTextChanged.connect(chooser.setToolTip)
         self.goal = QLineEdit()
         self.purpose = QComboBox()
         self.purpose.addItem("Learn", "learn")
@@ -107,8 +111,7 @@ class FocusPage(QWidget):
         self.clock.setAccessibleName("Focused time")
         self.clock.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         timer_layout.addWidget(self.clock)
-        self.elapsed=QLabel()
-        self.elapsed.setObjectName("HeroDetail")
+        self.elapsed = label("", "HeroDetail")
         timer_layout.addWidget(self.elapsed)
         self.timer_actions = actions = QHBoxLayout()
         self.primary = QPushButton()
@@ -165,6 +168,7 @@ class FocusPage(QWidget):
         self.topic.setCurrentIndex(max(0, self.topic.findData(selection)))
 
     def refresh(self, data, workspace):
+        switched = self.workspace != workspace
         self.workspace = workspace
         subjects, self.leaves, sessions = data
         was_active=self.active is not None
@@ -181,7 +185,8 @@ class FocusPage(QWidget):
             self.topic.setCurrentIndex(max(0, self.topic.findData(self.active["topic"])))
             self.goal.setText(self.active["goal"] or "")
             self.purpose.setCurrentIndex(self.purpose.findData(self.active["purpose"]))
-        if was_active and not self.active and not self.options.isChecked():
+        elif switched or (was_active and not self.active):
+            self.options.setChecked(False)
             self.purpose.setCurrentIndex(0)
             self.goal.clear()
         self.history.clear()

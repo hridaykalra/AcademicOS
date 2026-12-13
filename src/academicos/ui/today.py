@@ -3,7 +3,7 @@
 from PySide6.QtCore import QDate, QSize, Qt, Signal
 from PySide6.QtWidgets import (
     QComboBox, QDateEdit, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout,
-    QLineEdit, QMessageBox, QProgressBar, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
+    QLineEdit, QMessageBox, QProgressBar, QSizePolicy, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
 from ..application.tasks import local_day
@@ -25,9 +25,12 @@ class TaskDialog(QDialog):
         self.topics = list(topics)
         linked_topic = self.row.get("topic")
         if linked_topic is not None and all(topic[0] != linked_topic for topic in topics):
-            self.topics.append((linked_topic, self.row["subject"], self.row["topic_name"], "Existing link"))
+            unit = self.row.get("unit_title") or "Syllabus"
+            self.topics.append((linked_topic, linked_subject, self.row["topic_name"], f"{unit} (previous link)"))
         form = QFormLayout(self)
         self.title = QLineEdit(self.row.get("title", ""))
+        self.suggested_title = None
+        self.title.textEdited.connect(self.keep_custom_title)
         self.day = QDateEdit(QDate.fromString(self.row.get("due_date", local_day().isoformat()), Qt.DateFormat.ISODate))
         self.day.setDisplayFormat("ddd, dd MMM yyyy")
         self.day.setCalendarPopup(True)
@@ -36,6 +39,11 @@ class TaskDialog(QDialog):
         for key, name in subjects:
             self.subject.addItem(name, key)
         self.topic = QComboBox()
+        for chooser in (self.subject, self.topic):
+            chooser.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+            chooser.setMinimumContentsLength(14)
+            chooser.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+            chooser.currentTextChanged.connect(chooser.setToolTip)
         self.error = label()
         form.addRow("&Title", self.title)
         form.addRow("&Date", self.day)
@@ -61,10 +69,16 @@ class TaskDialog(QDialog):
                 self.topic.addItem(f"{title} · {unit}", key)
         self.topic.setEnabled(self.topic.count() > 1)
 
+    def keep_custom_title(self):
+        self.suggested_title = None
+
     def fill_title(self):
         key = self.topic.currentData()
-        if key is not None and not self.title.text().strip():
-            self.title.setText(next(title for topic, _, title, _ in self.topics if topic == key))
+        if self.title.text().strip() and self.title.text() != self.suggested_title:
+            return
+        self.suggested_title = next((title for topic, _, title, _ in self.topics if topic == key), None)
+        self.title.setText(self.suggested_title or "")
+        self.title.setCursorPosition(0)
 
     def save(self):
         if not self.title.text().strip():
@@ -80,7 +94,6 @@ class TaskDialog(QDialog):
 
 class TodayPage(QWidget):
     open_workspace = Signal()
-    new_workspace = Signal()
     add_subject = Signal()
     paste_syllabus = Signal()
     add_task = Signal()
@@ -88,8 +101,6 @@ class TodayPage(QWidget):
     delete_task = Signal(int)
     task_state = Signal(int, bool, bool)
     add_suggestion = Signal(int)
-    rename_workspace = Signal()
-    backup_requested = Signal()
     plan_requested = Signal()
     focus_requested = Signal(object, object)
     block_requested = Signal(object)
@@ -110,14 +121,8 @@ class TodayPage(QWidget):
         overview.addWidget(self.meter)
         toolbar = QHBoxLayout()
         self.primary = button("Create workspace", self.primary_action, primary=True)
-        self.options, self.workspace_actions = actions_menu(self, (
-            ("Create another workspace", self.new_workspace.emit),
-            ("Rename workspace", self.rename_workspace.emit),
-            ("Back up all workspaces", self.backup_requested.emit),
-        ), "Workspace options")
         toolbar.addWidget(self.primary)
         toolbar.addStretch()
-        toolbar.addWidget(self.options)
         overview.addLayout(toolbar)
         self.study_tools = QWidget()
         row = QHBoxLayout(self.study_tools)
@@ -142,7 +147,7 @@ class TodayPage(QWidget):
         tasks.addLayout(checklist_header)
         self.task_hint = label()
         tasks.addWidget(self.task_hint)
-        self.tasks = prepare_table(QTreeWidget(), ["Task", "Due", "Subject", "Unit"], [135, 136, 120],
+        self.tasks = prepare_table(QTreeWidget(), ["Task", "Due", "Subject", "Syllabus"], [135, 136, 120],
                                    hierarchy=True, minimum=72)
         self.tasks.setAccessibleName("Today and overdue tasks")
         self.tasks.itemChanged.connect(self.mark_task)
@@ -162,10 +167,12 @@ class TodayPage(QWidget):
         install_row_actions(self.tasks, self.task_actions.menu(),
                             lambda item: bool(item.data(0, Qt.ItemDataRole.UserRole)),
                             self.open_selected)
-        self.cover_button = button("Complete & mark topic covered", self.complete_and_cover)
+        self.covered_status = label("Syllabus topic covered")
+        self.cover_button = button("Complete && mark topic covered", self.complete_and_cover)
         task_controls = QHBoxLayout()
         task_controls.addWidget(self.task_actions)
         task_controls.addWidget(self.cover_button)
+        task_controls.addWidget(self.covered_status)
         task_controls.addStretch()
         tasks.addLayout(task_controls)
         layout.addWidget(self.checklist)
@@ -179,6 +186,7 @@ class TodayPage(QWidget):
         self.suggestion_feedback = label()
         self.suggestion_feedback.hide()
         suggestions.addWidget(self.suggestion_feedback)
+        self.workspace = None
         self.pending_suggestion = None
         self.suggestion_focus_row = None
         layout.addWidget(self.suggestion_panel)
@@ -209,11 +217,14 @@ class TodayPage(QWidget):
         row = self.selected()
         self.task_actions.setEnabled(bool(row))
         self.focus_action.setEnabled(bool(row and row["can_cover"]))
-        self.cover_button.setVisible(bool(row and row["can_cover"]))
-        self.cover_action.setVisible(bool(row and row["can_cover"]))
+        covered = bool(row and row["can_cover"] and row["topic_coverage"] == "covered")
+        can_mark = bool(row and row["can_cover"] and not covered)
+        self.cover_button.setVisible(can_mark)
+        self.cover_action.setVisible(can_mark)
+        self.covered_status.setVisible(covered)
         self.toggle_action.setText("Reopen" if row and row["done"] else "Complete")
         if row and row["can_cover"]:
-            text = "Mark topic covered" if row["done"] else "Complete & mark topic covered"
+            text = "Mark topic covered" if row["done"] else "Complete && mark topic covered"
             self.cover_button.setText(text)
             self.cover_action.setText(text)
 
@@ -259,6 +270,11 @@ class TodayPage(QWidget):
 
     def refresh(self, workspace, daily, coverage, block, focus, *, day=None):
         records, active = workspace
+        if active != self.workspace:
+            self.workspace = active
+            self.pending_suggestion = None
+            self.suggestion_focus_row = None
+            self.suggestion_feedback.hide()
         rows, suggestions = daily
         subjects = [subject for subject in records["subject"] if subject.parent == active and not subject.archived]
         name = next((record.name for record in records["semester"] if record.id == active), "")
@@ -273,8 +289,6 @@ class TodayPage(QWidget):
         self.meter.setVisible(bool(total))
         self.meter.setRange(0, max(1, total))
         self.meter.setValue(count)
-        self.workspace_actions[0].setVisible(active is not None)
-        self.workspace_actions[1].setVisible(active is not None)
         options = (("Create workspace", self.open_workspace) if active is None else
                    ("Add your first subject", self.add_subject) if not subjects else ("Add syllabus", self.paste_syllabus))
         self.primary.setText(options[0])
@@ -320,10 +334,13 @@ class TodayPage(QWidget):
                 due = f"Overdue · {due}"
             subject = row["subject_name"] or ""
             unit = row.get("unit_title") or ""
-            item = QTreeWidgetItem([row["title"], due, subject, unit])
+            context = unit
+            if row["topic_name"] and row["title"] != row["topic_name"]:
+                context = f"{unit} / {row['topic_name']}" if unit else row["topic_name"]
+            item = QTreeWidgetItem([row["title"], due, subject, context])
             item.setToolTip(0, row["title"])
             item.setToolTip(2, subject)
-            item.setToolTip(3, unit)
+            item.setToolTip(3, context)
             item.setData(0, Qt.ItemDataRole.UserRole, row)
             item.setCheckState(0, Qt.CheckState.Checked if row["done"] else Qt.CheckState.Unchecked)
             if row["topic_name"]:
@@ -342,19 +359,23 @@ class TodayPage(QWidget):
         self.fit_checklist()
         self.update_actions()
         self.suggestions.clear()
+        row_height = 34
         for row in suggestions:
             context = f"{row['subject_name']} · {row['unit_title']}"
             item = QTreeWidgetItem([row["title"], context])
             item.setToolTip(0, row["title"])
             item.setToolTip(1, context)
             item.setData(0, Qt.ItemDataRole.UserRole, row["id"])
-            item.setSizeHint(2, QSize(108, 34))
             self.suggestions.addTopLevelItem(item)
             add = button("Add to Today", lambda checked=False, item=item: self.add_suggested(item))
             add.setAccessibleName(f"Add {row['title']} to Today")
+            width = max(108, add.sizeHint().width() + 12)
+            row_height = max(row_height, add.sizeHint().height() + 4)
+            item.setSizeHint(2, QSize(width, row_height))
+            self.suggestions.setColumnWidth(2, width)
             self.suggestions.setItemWidget(item, 2, add)
         self.suggestions.setVisible(bool(suggestions))
-        self.suggestions.setFixedHeight(38 + 34 * len(suggestions))
+        self.suggestions.setFixedHeight(self.suggestions.header().sizeHint().height() + 6 + row_height * len(suggestions))
         if self.suggestion_focus_row is not None:
             if suggestions:
                 next_row = min(self.suggestion_focus_row, len(suggestions) - 1)

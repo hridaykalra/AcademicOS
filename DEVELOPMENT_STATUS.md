@@ -24,6 +24,13 @@
 
 ## Verified
 
+### 0.12.0 student workflow review
+
+- **Product pass.** Exercised first use, two years with shared subject names, unit-wise paste and edit, local-date tasks, explicit coverage and PDF storage. Added regression checks for pasting more topics into an existing unit, cancelling and retrying that paste, duplicate PDF names, and deleting an assignment during an edit.
+- **Interface pass.** Inspected the six sidebar pages, subject and folder details, backup, and the paste and task dialogs with disposable profiles at 1366 × 768 and 800 × 600. Rechecked compact pages with 150% application text. Year actions are available throughout the app. Wrapped cards, checklist buttons and empty Study Plan layouts now accommodate their content. [Unit paste preview](docs/images/paste-unit-topics.png) · [Compact PDF folder](docs/images/pdf-folder-compact.png)
+- **Fresh review.** Removed the original handout, reopened its stored copy and read its text through the AcademicOS Qt preview on Wayland. A crash during preview destruction led to a document lifetime fix. Six consecutive opens and closes passed. Restoring a different profile with reused year IDs cleared the earlier assignment draft and returned to the restored Today screen.
+- **Release.** All 65 tests passed. Verified the Arch package contents against all 47 source modules, validated the desktop entry, updated the Omarchy user installation and opened the installed launcher with a temporary populated profile. The native viewer check used an unencrypted PDF. Password-protected PDFs and installations without Qt PDF use the external desktop handler.
+
 - The 0.11.0 functional pass checked fresh setup, syllabus creation and editing, coverage and task independence, PDF upload and opening, and workspace isolation. A failed coverage write now reverts the checkbox and reports the error beside the syllabus.
 - The visual and fresh-review passes used temporary profiles at 1366 × 768 and 800 × 600, with empty screens and a long-name fixture containing six units and 144 topics. They identified overlapping unit progress text and a PDF action below the fold. The revised screens show one progress value per unit and keep the open action visible for a single PDF at 800 × 600.
 - The 0.11.0 Arch package built, and the installed Omarchy launcher opened on Wayland with a temporary populated profile.

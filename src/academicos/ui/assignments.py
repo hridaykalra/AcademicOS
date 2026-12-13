@@ -56,6 +56,8 @@ class AssignmentsPage(QWidget):
                 self.drafts[self.workspace] = (self.editing, self.title.text())
             self.cancel_edit()
         self.workspace = workspace
+        if self.editing is not None and not any(row["id"] == self.editing for row in rows):
+            self.cancel_edit()
         current = self.list.currentItem()
         key = current.data(0, Qt.ItemDataRole.UserRole) if current and not switched else None
         if switched and workspace in self.drafts:
@@ -71,6 +73,7 @@ class AssignmentsPage(QWidget):
         self.list.clear()
         for row in rows:
             item = QTreeWidgetItem([row["title"]])
+            item.setToolTip(0, row["title"])
             item.setData(0, Qt.ItemDataRole.UserRole, row["id"])
             item.setCheckState(0, Qt.CheckState.Checked if row["done"] else Qt.CheckState.Unchecked)
             self.list.addTopLevelItem(item)
@@ -107,8 +110,16 @@ class AssignmentsPage(QWidget):
         self.write_requested.emit(save_assignment, (self.workspace, self.editing, self.title.text()), saved)
 
     def toggle(self, item, _):
+        done = item.checkState(0) == Qt.CheckState.Checked
+        def saved(_, error):
+            if error:
+                self.list.blockSignals(True)
+                item.setCheckState(0, Qt.CheckState.Unchecked if done else Qt.CheckState.Checked)
+                self.list.blockSignals(False)
+                self.hint.setText(error)
+                self.hint.show()
         self.write_requested.emit(check_assignment, (self.workspace, item.data(0, Qt.ItemDataRole.UserRole),
-                                                     item.checkState(0) == Qt.CheckState.Checked), None)
+                                                     done), saved)
 
     def edit(self):
         if item := self.list.currentItem():

@@ -87,6 +87,8 @@ def apply_theme(app):
         QPushButton#Primary:hover:enabled {{ background: {selection}; color: {ink}; }}
         QPushButton#Primary:disabled {{ background: {base}; color: {mute}; border-color: {border}; }}
         QPushButton#Primary:focus {{ border: 2px solid {ink}; padding: 8px 15px; }}
+        QPushButton#WorkspaceMenu {{ padding: 3px; font-size: 18px; }}
+        QPushButton#WorkspaceMenu::menu-indicator {{ image: none; width: 0; }}
         QPushButton#Subtle {{ background: transparent; border-color: transparent; color: {accent}; }}
         QPushButton#Subtle:focus {{ border-color: {accent}; }}
         QLineEdit, QComboBox, QDateEdit, QTimeEdit, QDateTimeEdit, QSpinBox, QPlainTextEdit {{

@@ -85,6 +85,24 @@ def accept_outline(db, subject, text, command_key, original=None):
     return len(rows)
 
 
+def append_unit_topics(db, subject, unit, text, command_key, original):
+    if db.execute("SELECT 1 FROM command_receipt WHERE command_key=?", (command_key,)).fetchone():
+        return
+    _node(db, subject, "unit", unit)
+    rows = parse_outline(text)
+    if len(rows) < 2 or any(row.depth != 1 for row in rows[1:]):
+        raise ValueError("Review one unit with at least one topic.")
+    position = db.execute("SELECT coalesce(max(position),-1)+1 FROM topic WHERE unit=?",
+                          (unit,)).fetchone()[0]
+    db.executemany("INSERT INTO topic(unit,title,position) VALUES (?,?,?)",
+                   ((unit, row.title, position + i) for i, row in enumerate(rows[1:])))
+    now = int(time())
+    db.execute("INSERT INTO syllabus_source(subject,raw_text,imported_utc) VALUES (?,?,?)",
+               (subject, original, now))
+    db.execute("INSERT INTO command_receipt VALUES (?, 'append_unit_topics', ?, ?)",
+               (command_key, unit, now))
+
+
 def active_leaf_subject(db, topic):
     leaf = db.execute("""SELECT u.subject FROM topic t JOIN unit u ON t.unit = u.id
         WHERE t.id = ? AND t.archived = 0 AND u.archived = 0

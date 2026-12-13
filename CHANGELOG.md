@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.12.0 development build
+
+- Manage workspaces beside the year selector on every page. Switching years in FocusForge keeps the session location visible.
+- Paste more topics into an existing unit, review the checklist and keep its original text. Today preserves custom task titles and shows their linked syllabus context.
+- See file counts on subject folders. Repeated PDF uploads are identified within each folder, and different files sharing a name receive distinct titles.
+- Preview uploaded PDFs in AcademicOS using the native Qt reader. Assignment edits close when their assignment is deleted, and failed checkbox changes restore the saved state.
+
 ## 0.11.0 development build
 
 - Open PDFs directly from any subject and use its local **+ Add** menu for units and outline imports.
